@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, AppError } from '@/lib/errors';
@@ -16,13 +17,18 @@ const adminPatchSchema = z.discriminatedUnion('action', [
     action: z.literal('CREATE_INSTITUTION'),
     name: z.string().trim().min(2).max(160),
     code: z.string().trim().min(2).max(30),
-    domain: z.string().trim().max(80).optional().nullable(),
+    domain: z.string().trim().max(80).regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i).or(z.literal('')).optional().nullable(),
     city: z.string().trim().max(80).optional().nullable(),
   }),
   z.object({
     action: z.literal('ASSIGN_COORDINATOR'),
     userId: z.string().min(1),
     institutionId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('UPDATE_STUDENT_MEMBERSHIP'),
+    membershipId: z.string().min(1),
+    isAuthorized: z.boolean(),
   }),
 ]);
 
@@ -33,7 +39,7 @@ export async function GET(request) {
       ratePrefix: 'admin-read',
     });
 
-    const [users, institutions, auditLogs, securityEvents, opportunities] = await Promise.all([
+    const [users, institutions, auditLogs, securityEvents, opportunities, totalUsers] = await Promise.all([
       prisma.user.findMany({
         orderBy: { createdAt: 'desc' },
         take: 100,
@@ -47,7 +53,7 @@ export async function GET(request) {
           isSuspended: true,
           createdAt: true,
           institutionMemberships: {
-            select: { institutionId: true, role: true, institution: { select: { name: true, code: true } } },
+            select: { id: true, institutionId: true, role: true, isAuthorized: true, institution: { select: { name: true, code: true } } },
           },
         },
       }),
@@ -65,6 +71,7 @@ export async function GET(request) {
         take: 30,
       }),
       prisma.jobOpportunity.count(),
+      prisma.user.count(),
     ]);
 
     return apiSuccess({
@@ -73,7 +80,7 @@ export async function GET(request) {
       auditLogs,
       securityEvents,
       stats: {
-        totalUsers: users.length,
+        totalUsers,
         totalInstitutions: institutions.length,
         totalOpportunities: opportunities,
       },
@@ -90,28 +97,26 @@ export async function PATCH(request) {
       roles: [USER_ROLES.ADMIN],
       ratePrefix: 'admin-write',
     });
-    const body = adminPatchSchema.parse(await request.json());
+    const body = adminPatchSchema.parse(await readJson(request));
 
     if (body.action === 'UPDATE_USER') {
-      if (body.userId === ctx.user.id && body.isSuspended) {
-        throw new AppError('Administrators cannot suspend their own active account', 400, 'SELF_SUSPEND_FORBIDDEN');
+      if (body.userId === ctx.user.id && (body.isSuspended || (body.role && body.role !== USER_ROLES.ADMIN))) {
+        throw new AppError('Administrators cannot suspend or demote their own account', 400, 'SELF_UPDATE_FORBIDDEN');
       }
-      const updated = await prisma.user.update({
-        where: { id: body.userId },
-        data: {
-          ...(body.role ? { role: body.role } : {}),
-          ...(typeof body.isSuspended === 'boolean' ? { isSuspended: body.isSuspended } : {}),
-        },
-        select: { id: true, name: true, email: true, role: true, isSuspended: true },
-      });
-      await prisma.auditLog.create({
-        data: {
-          actorId: ctx.user.id,
-          action: 'ADMIN_USER_UPDATED',
-          entityType: 'User',
-          entityId: body.userId,
-          details: { role: body.role, isSuspended: body.isSuspended },
-        },
+      const updated = await prisma.$transaction(async (tx) => {
+        const user = await tx.user.update({
+          where: { id: body.userId },
+          data: { role: body.role, isSuspended: body.isSuspended },
+          select: { id: true, name: true, email: true, role: true, isSuspended: true },
+        });
+        if (body.userId !== ctx.user.id && (body.role || body.isSuspended !== undefined)) {
+          await tx.session.deleteMany({ where: { userId: user.id } });
+        }
+        await tx.auditLog.create({ data: {
+          actorId: ctx.user.id, action: 'ADMIN_USER_UPDATED', entityType: 'User', entityId: user.id,
+          details: { role: user.role, isSuspended: user.isSuspended },
+        } });
+        return user;
       });
       return apiSuccess(updated);
     }
@@ -121,7 +126,7 @@ export async function PATCH(request) {
         data: {
           name: body.name,
           code: body.code.toUpperCase(),
-          domain: body.domain || null,
+          domain: body.domain?.toLowerCase() || null,
           city: body.city || null,
           isVerified: true,
         },
@@ -139,25 +144,39 @@ export async function PATCH(request) {
     }
 
     if (body.action === 'ASSIGN_COORDINATOR') {
-      await prisma.user.update({ where: { id: body.userId }, data: { role: USER_ROLES.COORDINATOR } });
-      const membership = await prisma.institutionMembership.upsert({
-        where: { userId_institutionId: { userId: body.userId, institutionId: body.institutionId } },
-        update: { role: USER_ROLES.COORDINATOR, isAuthorized: true },
-        create: {
-          userId: body.userId,
-          institutionId: body.institutionId,
-          role: USER_ROLES.COORDINATOR,
-          isAuthorized: true,
-        },
+      const membership = await prisma.$transaction(async (tx) => {
+        const user = await tx.user.findUniqueOrThrow({ where: { id: body.userId }, select: { role: true } });
+        if (user.role === USER_ROLES.STUDENT) {
+          await tx.user.update({ where: { id: body.userId }, data: { role: USER_ROLES.COORDINATOR } });
+          await tx.session.deleteMany({ where: { userId: body.userId } });
+        }
+        const { userId, institutionId } = body;
+        const role = USER_ROLES.COORDINATOR;
+        const row = await tx.institutionMembership.upsert({
+          where: { userId_institutionId: { userId, institutionId } },
+          update: { role, isAuthorized: true },
+          create: { userId, institutionId, role, isAuthorized: true },
+        });
+        await tx.auditLog.create({ data: {
+          actorId: ctx.user.id, action: 'COORDINATOR_ASSIGNED', entityType: 'InstitutionMembership',
+          entityId: row.id, details: { userId, institutionId },
+        } });
+        return row;
       });
-      await prisma.auditLog.create({
-        data: {
-          actorId: ctx.user.id,
-          action: 'COORDINATOR_ASSIGNED',
-          entityType: 'InstitutionMembership',
-          entityId: membership.id,
-          details: { userId: body.userId, institutionId: body.institutionId },
-        },
+      return apiSuccess(membership);
+    }
+
+    if (body.action === 'UPDATE_STUDENT_MEMBERSHIP') {
+      const membership = await prisma.$transaction(async (tx) => {
+        const row = await tx.institutionMembership.update({
+          where: { id: body.membershipId, role: USER_ROLES.STUDENT },
+          data: { isAuthorized: body.isAuthorized },
+        });
+        await tx.auditLog.create({ data: {
+          actorId: ctx.user.id, action: 'STUDENT_MEMBERSHIP_UPDATED', entityType: 'InstitutionMembership',
+          entityId: row.id, details: { isAuthorized: row.isAuthorized },
+        } });
+        return row;
       });
       return apiSuccess(membership);
     }

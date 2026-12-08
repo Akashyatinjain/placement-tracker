@@ -108,9 +108,9 @@ export async function generateAiResponse({
         return { provider, model, data: zodSchema.parse(parsedJson), rawText: text };
       }
       return { provider, model, text, rawText: text };
-    } catch (err) {
+    } catch {
       await logAiUsage({ userId, provider: 'gemini', model, feature, status: 'FAILED' });
-      throw new AppError(`AI provider request failed: ${err.message}`, 502, 'AI_PROVIDER_ERROR');
+      throw new AppError('AI provider request failed', 502, 'AI_PROVIDER_ERROR');
     }
   }
 
@@ -120,6 +120,7 @@ export async function generateAiResponse({
     const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
     const res = await client.chat.completions.create({
       model,
+      store: false,
       temperature,
       max_tokens: maxTokens,
       ...(zodSchema ? { response_format: { type: 'json_object' } } : {}),
@@ -143,8 +144,8 @@ export async function generateAiResponse({
       return { provider, model, data: zodSchema.parse(parsedJson), rawText: text };
     }
     return { provider, model, text, rawText: text };
-  } catch (err) {
+  } catch {
     await logAiUsage({ userId, provider: 'openai', model, feature, status: 'FAILED' });
-    throw new AppError(`AI provider request failed: ${err.message}`, 502, 'AI_PROVIDER_ERROR');
+    throw new AppError('AI provider request failed', 502, 'AI_PROVIDER_ERROR');
   }
 }

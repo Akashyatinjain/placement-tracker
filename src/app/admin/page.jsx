@@ -53,6 +53,21 @@ export default function AdminConsolePage() {
     queryClient.invalidateQueries({ queryKey: ['admin-console'] });
   }
 
+  async function updateMembership(membershipId, isAuthorized) {
+    const response = await fetch('/api/v1/admin', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'UPDATE_STUDENT_MEMBERSHIP', membershipId, isAuthorized }),
+    });
+    if (!response.ok) {
+      const body = await response.json();
+      toast.error(body?.error?.message || 'Unable to update campus access');
+      return;
+    }
+    toast.success(isAuthorized ? 'Campus access approved' : 'Campus access revoked');
+    queryClient.invalidateQueries({ queryKey: ['admin-console'] });
+  }
+
   async function createInstitution(e) {
     e.preventDefault();
     const res = await fetch('/api/v1/admin', {
@@ -96,6 +111,7 @@ export default function AdminConsolePage() {
                     <TableHead>Role</TableHead>
                     <TableHead>2FA</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Campus Access</TableHead>
                     <TableHead className="text-right">Action</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -118,6 +134,16 @@ export default function AdminConsolePage() {
                       </TableCell>
                       <TableCell><Badge variant={u.twoFactorEnabled ? 'success' : 'secondary'}>{u.twoFactorEnabled ? 'On' : 'Off'}</Badge></TableCell>
                       <TableCell><Badge variant={u.isSuspended ? 'destructive' : 'outline'}>{u.isSuspended ? 'Suspended' : 'Active'}</Badge></TableCell>
+                      <TableCell>
+                        {u.institutionMemberships.filter((membership) => membership.role === 'STUDENT').map((membership) => (
+                          <div key={membership.id} className="flex items-center gap-2 py-1">
+                            <span>{membership.institution.code}</span>
+                            <Button variant="outline" size="sm" onClick={() => updateMembership(membership.id, !membership.isAuthorized)}>
+                              {membership.isAuthorized ? 'Revoke' : 'Approve'}
+                            </Button>
+                          </div>
+                        ))}
+                      </TableCell>
                       <TableCell className="text-right">
                         <Button variant="outline" size="sm" onClick={() => toggleSuspension(u.id, !u.isSuspended)}>
                           {u.isSuspended ? 'Reactivate' : 'Suspend'}
@@ -136,6 +162,7 @@ export default function AdminConsolePage() {
               <form onSubmit={createInstitution} className="grid gap-3 sm:grid-cols-5">
                 <Input required placeholder="Institution Name" value={instForm.name} onChange={(e) => setInstForm({ ...instForm, name: e.target.value })} className="sm:col-span-2" />
                 <Input required placeholder="Code (e.g. IITB)" value={instForm.code} onChange={(e) => setInstForm({ ...instForm, code: e.target.value })} />
+                <Input aria-label="Verified email domain" placeholder="Verified email domain" value={instForm.domain} onChange={(e) => setInstForm({ ...instForm, domain: e.target.value })} />
                 <Input placeholder="City" value={instForm.city} onChange={(e) => setInstForm({ ...instForm, city: e.target.value })} />
                 <Button type="submit">Create</Button>
               </form>

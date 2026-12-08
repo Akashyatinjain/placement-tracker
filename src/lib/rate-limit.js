@@ -5,6 +5,7 @@ import { RateLimitError } from '@/lib/errors';
 
 const memoryBuckets = new Map();
 const limiterCache = new Map();
+let nextBucketCleanup = 0;
 
 function getUpstashLimiter(prefix, limit, windowSeconds) {
   const key = `${prefix}:${limit}:${windowSeconds}`;
@@ -26,14 +27,20 @@ function getUpstashLimiter(prefix, limit, windowSeconds) {
 function checkMemoryRateLimit(key, limit, windowSeconds) {
   const now = Date.now();
   const windowMs = windowSeconds * 1000;
-  const entries = (memoryBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (now >= nextBucketCleanup) {
+    for (const [bucketKey, bucket] of memoryBuckets) {
+      if (bucket.expiresAt <= now) memoryBuckets.delete(bucketKey);
+    }
+    nextBucketCleanup = now + 60_000;
+  }
+  const entries = (memoryBuckets.get(key)?.entries || []).filter((ts) => now - ts < windowMs);
   if (entries.length >= limit) {
     const oldest = entries[0];
     const retryAfter = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
     return { allowed: false, remaining: 0, retryAfter };
   }
   entries.push(now);
-  memoryBuckets.set(key, entries);
+  memoryBuckets.set(key, { entries, expiresAt: now + windowMs });
   return { allowed: true, remaining: Math.max(0, limit - entries.length), retryAfter: 0 };
 }
 
@@ -66,13 +73,6 @@ export async function enforceRateLimit({
     throw new RateLimitError('Rate limit exceeded. Please try again shortly.', mem.retryAfter);
   }
   return { remaining: mem.remaining };
-}
-
-export function getClientIp(request) {
-  const fwd = request?.headers?.get?.('x-forwarded-for');
-  if (fwd) return fwd.split(',')[0].trim();
-  const realIp = request?.headers?.get?.('x-real-ip');
-  return realIp || '127.0.0.1';
 }
 
 export function clearMemoryRateLimits() {

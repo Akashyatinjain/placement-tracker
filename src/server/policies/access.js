@@ -1,5 +1,6 @@
 import {
   ForbiddenError,
+  NotFoundError,
   RecentAuthRequiredError,
   StepUpMfaRequiredError,
   UnauthorizedError,
@@ -37,18 +38,25 @@ export function assertOwnership(record, userId, resourceLabel = 'Resource') {
   return record;
 }
 
+export async function assertOwnedReference(model, id, userId, label) {
+  if (id && !(await model.findUnique({ where: { id, userId }, select: { id: true } }))) {
+    throw new NotFoundError(`${label} not found`);
+  }
+}
+
+export function visibleOpportunities(userId) {
+  return { isActive: true, OR: [{ createdByUserId: null }, { createdByUserId: userId }] };
+}
+
 /**
  * Enforces recent authentication (default 15 minutes) for sensitive account changes:
  * password change, 2FA disable, passkey removal, integration disconnect, account deletion.
  */
 export function assertRecentAuth(sessionContext, maxAgeMinutes = 15) {
   assertAuthenticated(sessionContext);
-  const authTime = sessionContext.session?.updatedAt || sessionContext.session?.createdAt;
-  if (!authTime) {
-    throw new RecentAuthRequiredError();
-  }
-  const ageMs = Date.now() - new Date(authTime).getTime();
-  if (ageMs > maxAgeMinutes * 60 * 1000) {
+  const authTime = sessionContext.session?.createdAt;
+  const ageMs = authTime ? Date.now() - new Date(authTime).getTime() : NaN;
+  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > maxAgeMinutes * 60 * 1000) {
     throw new RecentAuthRequiredError();
   }
 }

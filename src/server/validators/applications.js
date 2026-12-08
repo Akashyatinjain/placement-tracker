@@ -1,15 +1,16 @@
 import { z } from 'zod';
 import { APPLICATION_STATUSES } from '@/constants';
+import { httpUrl, patchSchema } from '@/server/validators/common';
 
 export const applicationStatusEnum = z.enum(APPLICATION_STATUSES);
 
 export const createApplicationSchema = z.object({
   companyName: z.string().trim().min(1, 'Company name is required').max(140),
-  companyLogo: z.string().url().optional().or(z.literal('')).nullable(),
+  companyLogo: httpUrl.optional().or(z.literal('')).nullable(),
   jobTitle: z.string().trim().min(1, 'Job title is required').max(160),
   jobDescription: z.string().max(25000).optional().nullable(),
   jobSource: z.string().trim().max(80).default('Direct'),
-  applicationUrl: z.string().url('Must be a valid URL').optional().or(z.literal('')).nullable(),
+  applicationUrl: httpUrl.optional().or(z.literal('')).nullable(),
   employmentType: z.enum(['FULL_TIME', 'INTERNSHIP', 'CONTRACT', 'PART_TIME']).default('FULL_TIME'),
   category: z.enum(['ON_CAMPUS', 'OFF_CAMPUS']).default('OFF_CAMPUS'),
   location: z.string().trim().max(120).optional().nullable(),
@@ -31,7 +32,7 @@ export const createApplicationSchema = z.object({
   opportunityId: z.string().optional().nullable(),
 });
 
-export const updateApplicationSchema = createApplicationSchema.partial().extend({
+export const updateApplicationSchema = patchSchema(createApplicationSchema).extend({
   isArchived: z.boolean().optional(),
   kanbanOrder: z.number().int().min(0).optional(),
 });

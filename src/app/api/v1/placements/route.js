@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, AppError, ForbiddenError, NotFoundError } from '@/lib/errors';
@@ -27,15 +28,15 @@ export async function GET(request) {
       include: { institution: true },
     });
     const instIds = memberships.map((m) => m.institutionId);
+    const coordinatedIds = memberships.filter((m) => m.role === USER_ROLES.COORDINATOR).map((m) => m.institutionId);
 
     const isAdmin = ctx.user.role === USER_ROLES.ADMIN;
     const isCoord = ctx.user.role === USER_ROLES.COORDINATOR;
 
-    const driveWhere = isAdmin
-      ? {}
-      : instIds.length > 0
-      ? { institutionId: { in: instIds }, ...(isCoord ? {} : { isPublished: true }) }
-      : { id: '__none__' };
+    const managedWhere = isAdmin ? {} : { institutionId: { in: isCoord ? coordinatedIds : [] } };
+    const driveWhere = isAdmin ? {} : {
+      OR: [managedWhere, { institutionId: { in: instIds }, isPublished: true }],
+    };
 
     const [drives, studentProfile, myRegistrations] = await Promise.all([
       prisma.placementDrive.findMany({
@@ -47,6 +48,7 @@ export async function GET(request) {
           ...(isCoord || isAdmin
             ? {
                 registrations: {
+                  ...(isAdmin ? {} : { where: { drive: managedWhere } }),
                   select: {
                     id: true,
                     status: true,
@@ -98,9 +100,9 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'placements-write' });
-    const raw = await request.json();
+    const raw = await readJson(request);
 
-    if (raw.action === 'REGISTER') {
+    if (raw?.action === 'REGISTER') {
       const { driveId } = registerSchema.parse(raw);
       const drive = await prisma.placementDrive.findUnique({ where: { id: driveId } });
       if (!drive || !drive.isPublished) throw new NotFoundError('Placement drive not found');
@@ -125,7 +127,7 @@ export async function POST(request) {
 
       const reg = await prisma.placementRegistration.upsert({
         where: { driveId_userId: { driveId, userId: ctx.user.id } },
-        update: { status: 'REGISTERED', eligibilityStatus: 'ELIGIBLE' },
+      update: {},
         create: {
           driveId,
           userId: ctx.user.id,
@@ -180,7 +182,7 @@ export async function PATCH(request) {
       roles: [USER_ROLES.COORDINATOR, USER_ROLES.ADMIN],
       ratePrefix: 'placements-coord-update',
     });
-    const input = updateRegSchema.parse(await request.json());
+    const input = updateRegSchema.parse(await readJson(request));
     const reg = await prisma.placementRegistration.findUnique({
       where: { id: input.registrationId },
       include: { drive: true },

@@ -1,5 +1,6 @@
+import { readJson } from '@/lib/request-body';
 import { prisma } from '@/lib/prisma';
-import { apiSuccess, handleApiError } from '@/lib/errors';
+import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { onboardingSchema } from '@/server/validators/onboarding';
 
@@ -57,11 +58,11 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'onboarding-write' });
-    const raw = await request.json();
+    const raw = await readJson(request);
     const input = onboardingSchema.parse(raw);
     const completionPercent = computeProfileCompletion(input);
 
-    await prisma.$transaction(async (tx) => {
+    const membershipStatus = await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: ctx.user.id },
         data: {
@@ -164,24 +165,29 @@ export async function POST(request) {
       });
 
       if (input.institutionCode) {
-        const inst = await tx.institution.findUnique({ where: { code: input.institutionCode } });
-        if (inst) {
-          await tx.institutionMembership.upsert({
-            where: { userId_institutionId: { userId: ctx.user.id, institutionId: inst.id } },
-            update: { department: input.department || null },
-            create: {
-              userId: ctx.user.id,
-              institutionId: inst.id,
-              role: 'STUDENT',
-              department: input.department || null,
-              isAuthorized: true,
-            },
-          });
-        }
+        const inst = await tx.institution.findUnique({
+          where: { code: input.institutionCode.toUpperCase(), isVerified: true },
+          select: { id: true, domain: true },
+        });
+        if (!inst) throw new NotFoundError('Verified institution not found');
+        const emailDomain = ctx.user.email.split('@').at(-1)?.toLowerCase();
+        const membership = await tx.institutionMembership.upsert({
+          where: { userId_institutionId: { userId: ctx.user.id, institutionId: inst.id } },
+          update: { department: input.department || null },
+          create: {
+            userId: ctx.user.id,
+            institutionId: inst.id,
+            role: 'STUDENT',
+            department: input.department || null,
+            isAuthorized: Boolean(ctx.user.emailVerified && inst.domain && emailDomain === inst.domain.toLowerCase()),
+          },
+        });
+        return membership.isAuthorized ? 'AUTHORIZED' : 'PENDING';
       }
+      return null;
     });
 
-    return apiSuccess({ completed: true, completionPercent });
+    return apiSuccess({ completed: true, completionPercent, membershipStatus });
   } catch (error) {
     return handleApiError(error);
   }

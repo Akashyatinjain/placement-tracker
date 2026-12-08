@@ -50,7 +50,7 @@ export async function getSessionContext(requestHeaders = null) {
   }
 
   const dbSession = await prisma.session.findUnique({
-    where: { id: sessionData.session.id },
+    where: { id: sessionData.session.id, userId: dbUser.id },
     select: {
       id: true,
       expiresAt: true,
@@ -62,7 +62,7 @@ export async function getSessionContext(requestHeaders = null) {
     },
   });
 
-  if (!dbSession || new Date(dbSession.expiresAt) < new Date()) {
+  if (!dbSession || new Date(dbSession.expiresAt) <= new Date()) {
     return null;
   }
 

@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
@@ -40,7 +41,7 @@ export async function GET(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'notifications-write' });
-    const body = patchSchema.parse(await request.json());
+    const body = patchSchema.parse(await readJson(request));
 
     if (body.action === 'MARK_READ' && body.notificationId) {
       await prisma.notification.updateMany({

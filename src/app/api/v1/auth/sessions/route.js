@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, AppError } from '@/lib/errors';
@@ -68,7 +69,7 @@ export async function DELETE(request) {
       ratePrefix: 'auth-sessions-mut',
       recentAuthMinutes: 15,
     });
-    const body = revokeSchema.parse(await request.json());
+    const body = revokeSchema.parse(await readJson(request));
 
     if (body.action === 'REVOKE_SESSION') {
       if (!body.sessionId) throw new AppError('sessionId is required', 400, 'VALIDATION_ERROR');

@@ -29,6 +29,8 @@ export async function sendTransactionalEmail({ to, subject, html, text }) {
     return { delivered: true, provider: 'resend', id: data?.id || null };
   }
 
+  if (env.NODE_ENV === 'production') return { delivered: false, provider: 'unconfigured', id: null };
+
   // Safe development/test fallback (stores in-memory preview without exposing secrets)
   const record = {
     id: `dev-mail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
@@ -5,8 +6,9 @@ import { requireApiSession } from '@/server/services/api-context';
 import { assertOwnership } from '@/server/policies/access';
 import { getPrivateObjectSignedUrl, deletePrivateObject } from '@/lib/storage';
 import { resumeSchema } from '@/server/validators/career';
+import { patchSchema } from '@/server/validators/common';
 
-const patchResumeSchema = resumeSchema.partial().extend({
+const patchResumeSchema = patchSchema(resumeSchema).extend({
   isArchived: z.boolean().optional(),
   createVersionLabel: z.string().max(80).optional(),
 });
@@ -52,7 +54,7 @@ export async function PATCH(request, { params }) {
     if (!existing) throw new NotFoundError('Resume not found');
     assertOwnership(existing, ctx.user.id, 'Resume');
 
-    const input = patchResumeSchema.parse(await request.json());
+    const input = patchResumeSchema.parse(await readJson(request));
 
     const updated = await prisma.$transaction(async (tx) => {
       if (input.isDefault) {

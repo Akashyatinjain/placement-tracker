@@ -78,6 +78,21 @@ test.describe('PlacePilot AI End-to-End & Security Verification', () => {
     expect(uploadCheck.listStatus).toBe(200);
     expect(uploadCheck.count).toBeGreaterThanOrEqual(1);
 
+    const savedResumes = await page.request.get('/api/v1/resumes');
+    const uploaded = (await savedResumes.json()).data.find((resume) => resume.title === 'E2E Verified PDF');
+    const resumeDetails = await page.request.get(`/api/v1/resumes/${uploaded.id}`);
+    const download = await page.request.get((await resumeDetails.json()).data.downloadUrl);
+    expect(download.ok()).toBe(true);
+    expect(download.headers()['content-disposition']).toContain('attachment');
+
+    const chatResponse = await page.request.post('/api/v1/ai/chat', { data: { message: 'What interviews do I have?' } });
+    expect(chatResponse.ok()).toBe(true);
+    const turn = (await chatResponse.json()).data;
+    expect(turn.provider).toBe('deterministic-context');
+    const conversationResponse = await page.request.get('/api/v1/ai/chat');
+    const conversation = (await conversationResponse.json()).data.conversations.find((item) => item.id === turn.conversationId);
+    expect(conversation.messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+
     // 6. Navigate to Applications, create an application, switch to Table view, transition status, reload & verify persistence
     await page.goto('/applications');
     await page.getByRole('button', { name: 'Add Application' }).first().click();

@@ -1,8 +1,16 @@
+import { readFormData, readJson } from '@/lib/request-body';
+import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, AppError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { resumeSchema } from '@/server/validators/career';
-import { validateUploadedDocument, putPrivateObject } from '@/lib/storage';
+import { MAX_DOCUMENT_BYTES, validateUploadedDocument, putPrivateObject, deletePrivateObject } from '@/lib/storage';
+
+const uploadMetadataSchema = z.object({
+  title: z.string().trim().max(140),
+  targetRole: z.string().trim().max(120),
+  isDefault: z.boolean(),
+});
 
 export async function GET(request) {
   try {
@@ -13,7 +21,7 @@ export async function GET(request) {
       include: {
         versions: { orderBy: { versionNumber: 'desc' }, take: 10 },
         analyses: { orderBy: { createdAt: 'desc' }, take: 3 },
-        _count: { select: { applications: true } },
+        _count: { select: { applications: { where: { userId: ctx.user.id } } } },
       },
     });
     return apiSuccess(resumes);
@@ -28,11 +36,13 @@ export async function POST(request) {
     const contentType = request.headers.get('content-type') || '';
 
     if (contentType.includes('multipart/form-data')) {
-      const formData = await request.formData();
+      const formData = await readFormData(request, MAX_DOCUMENT_BYTES + 64 * 1024);
       const file = formData.get('file');
-      const title = String(formData.get('title') || '').trim();
-      const targetRole = String(formData.get('targetRole') || '').trim() || null;
-      const isDefault = formData.get('isDefault') === 'true';
+      const { title, targetRole, isDefault } = uploadMetadataSchema.parse({
+        title: formData.get('title') ?? '',
+        targetRole: formData.get('targetRole') ?? '',
+        isDefault: formData.get('isDefault') === 'true',
+      });
 
       if (!file || typeof file.arrayBuffer !== 'function') {
         throw new AppError('A PDF or DOCX resume file is required', 400, 'FILE_REQUIRED');
@@ -60,8 +70,8 @@ export async function POST(request) {
         return tx.resume.create({
           data: {
             userId: ctx.user.id,
-            title: title || validated.cleanName.replace(/\.(pdf|docx)$/i, ''),
-            targetRole,
+            title: title || validated.cleanName.replace(/\.(pdf|docx)$/i, '') || 'Resume',
+            targetRole: targetRole || null,
             isDefault,
             fileName: validated.cleanName,
             mimeType: file.type,
@@ -77,12 +87,15 @@ export async function POST(request) {
             },
           },
         });
+      }).catch(async (error) => {
+        await deletePrivateObject(stored).catch(() => {});
+        throw error;
       });
 
       return apiSuccess(created, undefined, 201);
     }
 
-    const input = resumeSchema.parse(await request.json());
+    const input = resumeSchema.parse(await readJson(request));
     const created = await prisma.$transaction(async (tx) => {
       if (input.isDefault) {
         await tx.resume.updateMany({ where: { userId: ctx.user.id }, data: { isDefault: false } });

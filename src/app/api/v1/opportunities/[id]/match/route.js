@@ -2,12 +2,13 @@ import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { computeExplainableJobMatch } from '@/server/services/matching';
+import { visibleOpportunities } from '@/server/policies/access';
 
 export async function POST(request, { params }) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'opp-match' });
     const { id } = await params;
-    const opp = await prisma.jobOpportunity.findUnique({ where: { id } });
+    const opp = await prisma.jobOpportunity.findUnique({ where: { id, ...visibleOpportunities(ctx.user.id) } });
     if (!opp) throw new NotFoundError('Opportunity not found');
 
     const [userSkills, studentProfile, careerPreference] = await Promise.all([

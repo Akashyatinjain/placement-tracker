@@ -219,7 +219,7 @@ export default function OpportunitiesPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
                   <span className="flex items-center gap-1 text-slate-500">
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                    Verified {opp.lastVerifiedAt ? formatDateTime(opp.lastVerifiedAt) : 'Manually'}
+                        {opp.createdByUserId ? 'Personal import' : opp.lastVerifiedAt ? `Verified ${formatDateTime(opp.lastVerifiedAt)}` : 'Shared listing'}
                   </span>
                   <div className="flex items-center gap-2">
                     {opp.sourceUrl ? (

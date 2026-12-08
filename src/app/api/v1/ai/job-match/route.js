@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
@@ -23,7 +24,7 @@ const KNOWN_TECH_KEYWORDS = [
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'ai-job-match' });
-    const input = jobMatchSchema.parse(await request.json());
+    const input = jobMatchSchema.parse(await readJson(request));
     const cleanDesc = sanitizeUntrustedText(input.description, 15000);
 
     const detectedSkills =

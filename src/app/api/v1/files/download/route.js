@@ -24,7 +24,7 @@ export async function GET(request) {
         'Content-Type': isPdf
           ? 'application/pdf'
           : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'Content-Disposition': `inline; filename="${key.split('/').pop()}"`,
+        'Content-Disposition': `attachment; filename="${key.split('/').pop().replace(/[^a-zA-Z0-9._-]/g, '_')}"`,
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store, private',
       },

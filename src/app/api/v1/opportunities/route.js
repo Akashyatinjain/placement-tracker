@@ -2,18 +2,24 @@ import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { computeExplainableJobMatch } from '@/server/services/matching';
+import { visibleOpportunities } from '@/server/policies/access';
+import { z } from 'zod';
+
+const filters = z.object({
+  search: z.string().trim().max(200).optional(),
+  employmentType: z.enum(['FULL_TIME', 'INTERNSHIP', 'CONTRACT', 'PART_TIME']).or(z.literal('')).optional(),
+  category: z.enum(['ON_CAMPUS', 'OFF_CAMPUS']).or(z.literal('')).optional(),
+  workMode: z.enum(['REMOTE', 'HYBRID', 'ONSITE']).or(z.literal('')).optional(),
+  location: z.string().trim().max(120).optional(),
+});
 
 export async function GET(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'opps-read' });
     const url = new URL(request.url);
-    const search = url.searchParams.get('search') || '';
-    const employmentType = url.searchParams.get('employmentType') || '';
-    const category = url.searchParams.get('category') || '';
-    const workMode = url.searchParams.get('workMode') || '';
-    const location = url.searchParams.get('location') || '';
+    const { search, employmentType, category, workMode, location } = filters.parse(Object.fromEntries(url.searchParams));
 
-    const where = { isActive: true };
+    const where = { AND: [visibleOpportunities(ctx.user.id)] };
     if (employmentType) where.employmentType = employmentType;
     if (category) where.category = category;
     if (workMode) where.workMode = workMode;

@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { httpUrl } from '@/server/validators/common';
 
 export const onboardingSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name is required').max(120),
-  image: z.string().url().optional().or(z.literal('')).nullable(),
+  image: httpUrl.optional().or(z.literal('')).nullable(),
   college: z.string().trim().max(200).optional().nullable(),
   degree: z.string().trim().max(120).optional().nullable(),
   department: z.string().trim().max(120).optional().nullable(),
@@ -22,9 +23,9 @@ export const onboardingSchema = z.object({
   workModes: z.array(z.enum(['REMOTE', 'HYBRID', 'ONSITE'])).default(['ONSITE', 'HYBRID']),
   openToOnCampus: z.boolean().default(true),
   openToOffCampus: z.boolean().default(true),
-  linkedinUrl: z.string().url().optional().or(z.literal('')).nullable(),
-  githubUrl: z.string().url().optional().or(z.literal('')).nullable(),
-  portfolioUrl: z.string().url().optional().or(z.literal('')).nullable(),
+  linkedinUrl: httpUrl.optional().or(z.literal('')).nullable(),
+  githubUrl: httpUrl.optional().or(z.literal('')).nullable(),
+  portfolioUrl: httpUrl.optional().or(z.literal('')).nullable(),
   timezone: z.string().trim().min(2).max(60).default('Asia/Kolkata'),
   locale: z.string().trim().min(2).max(20).default('en-IN'),
   currency: z.string().trim().min(3).max(5).default('INR'),

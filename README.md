@@ -42,6 +42,9 @@ PlacePilot AI is a production-oriented, full-stack placement and career manageme
    Open [http://localhost:3000](http://localhost:3000).
 
 ### Seeded Development Accounts
+
+The demo seed requires a local PostgreSQL database. Run `npx prisma migrate deploy` to initialize a hosted database such as Neon.
+
 - **Student**: `student@placepilot.dev` / `PlacePilot@2026!`
 - **Coordinator**: `coordinator@placepilot.dev` / `PlacePilot@2026!`
 - **Administrator**: `admin@placepilot.dev` / `PlacePilot@2026!`

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CODING_PLATFORMS, REFERRAL_STATUSES } from '@/constants';
+import { httpUrl } from '@/server/validators/common';
 
 const platformEnum = z.enum(CODING_PLATFORMS.map((p) => p.id));
 
@@ -8,7 +9,7 @@ export const opportunityImportSchema = z.object({
   title: z.string().trim().min(1).max(160),
   description: z.string().max(25000).optional().nullable(),
   source: z.string().trim().max(80).default('Manual'),
-  sourceUrl: z.string().url().optional().or(z.literal('')).nullable(),
+  sourceUrl: httpUrl.optional().or(z.literal('')).nullable(),
   employmentType: z.enum(['FULL_TIME', 'INTERNSHIP', 'CONTRACT', 'PART_TIME']).default('FULL_TIME'),
   category: z.enum(['ON_CAMPUS', 'OFF_CAMPUS']).default('OFF_CAMPUS'),
   workMode: z.enum(['REMOTE', 'HYBRID', 'ONSITE']).default('ONSITE'),
@@ -39,7 +40,7 @@ export const interviewSchema = z.object({
   scheduledAt: z.string().datetime(),
   timezone: z.string().trim().default('Asia/Kolkata'),
   durationMinutes: z.coerce.number().int().min(10).max(480).default(45),
-  meetingLink: z.string().url().optional().or(z.literal('')).nullable(),
+  meetingLink: httpUrl.optional().or(z.literal('')).nullable(),
   interviewerInfo: z.string().max(300).optional().nullable(),
   prepNotes: z.string().max(10000).optional().nullable(),
   feedback: z.string().max(10000).optional().nullable(),
@@ -50,7 +51,7 @@ export const interviewSchema = z.object({
 export const codingProfileSchema = z.object({
   platform: platformEnum,
   username: z.string().trim().min(1).max(80),
-  profileUrl: z.string().url().optional().or(z.literal('')).nullable(),
+  profileUrl: httpUrl.optional().or(z.literal('')).nullable(),
   totalSolved: z.coerce.number().int().min(0).max(50000).default(0),
   easySolved: z.coerce.number().int().min(0).max(50000).default(0),
   mediumSolved: z.coerce.number().int().min(0).max(50000).default(0),
@@ -62,7 +63,7 @@ export const codingProfileSchema = z.object({
 
 export const dsaProblemSchema = z.object({
   title: z.string().trim().min(2).max(200),
-  problemUrl: z.string().url().optional().or(z.literal('')).nullable(),
+  problemUrl: httpUrl.optional().or(z.literal('')).nullable(),
   platform: platformEnum.default('LEETCODE'),
   difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']).default('MEDIUM'),
   topic: z.string().trim().min(2).max(80),
@@ -116,7 +117,7 @@ export const recruiterContactSchema = z.object({
   company: z.string().trim().min(1).max(140),
   designation: z.string().trim().max(120).optional().nullable(),
   email: z.string().email().optional().or(z.literal('')).nullable(),
-  linkedinUrl: z.string().url().optional().or(z.literal('')).nullable(),
+  linkedinUrl: httpUrl.optional().or(z.literal('')).nullable(),
   referralStatus: z.enum(REFERRAL_STATUSES).default('NOT_CONTACTED'),
   contactedAt: z.string().datetime().optional().nullable(),
   followUpDate: z.string().datetime().optional().nullable(),
@@ -149,7 +150,7 @@ export const placementDriveSchema = z.object({
   interviewRounds: z.array(z.string().trim().min(1)).default([]),
   venue: z.string().trim().max(200).optional().nullable(),
   requiredDocuments: z.array(z.string().trim().min(1)).default([]),
-  applicationLink: z.string().url().optional().or(z.literal('')).nullable(),
+  applicationLink: httpUrl.optional().or(z.literal('')).nullable(),
   announcementText: z.string().max(3000).optional().nullable(),
   isPublished: z.boolean().default(true),
 });

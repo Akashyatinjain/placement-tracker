@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
@@ -12,7 +13,7 @@ export async function POST(request, { params }) {
     if (!app) throw new NotFoundError('Application not found');
     assertOwnership(app, ctx.user.id, 'Application');
 
-    const { content } = createApplicationNoteSchema.parse(await request.json());
+    const { content } = createApplicationNoteSchema.parse(await readJson(request));
     const note = await prisma.applicationNote.create({
       data: {
         applicationId: id,

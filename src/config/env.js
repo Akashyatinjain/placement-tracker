@@ -1,10 +1,12 @@
 import { z } from 'zod';
 
+const DEV_AUTH_SECRET = 'dev-only-secret-change-in-production-32ch';
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   DIRECT_URL: z.string().optional(),
-  BETTER_AUTH_SECRET: z.string().min(16, 'BETTER_AUTH_SECRET must be at least 16 chars').default('dev-only-secret-change-in-production-32ch'),
+  BETTER_AUTH_SECRET: z.string().min(16, 'BETTER_AUTH_SECRET must be at least 16 chars').default(DEV_AUTH_SECRET),
   BETTER_AUTH_URL: z.string().url().default('http://localhost:3000'),
   NEXT_PUBLIC_APP_URL: z.string().url().default('http://localhost:3000'),
   DATA_ENCRYPTION_KEY: z.string().optional(),
@@ -36,6 +38,19 @@ const envSchema = z.object({
   SENTRY_DSN: z.string().optional(),
   FEATURE_EMAIL_SYNC: z.string().default('false'),
   FEATURE_VOICE_INTERVIEW: z.string().default('false'),
+}).superRefine((env, ctx) => {
+  if (env.NODE_ENV !== 'production') return;
+  if (env.BETTER_AUTH_SECRET.trim().length < 32 ||
+      [DEV_AUTH_SECRET, 'replace-with-at-least-32-character-random-secret'].includes(env.BETTER_AUTH_SECRET.trim())) {
+    ctx.addIssue({ code: 'custom', path: ['BETTER_AUTH_SECRET'], message: 'Set a unique production secret of at least 32 characters' });
+  }
+  for (const name of ['BETTER_AUTH_URL', 'NEXT_PUBLIC_APP_URL']) {
+    const url = new URL(env[name]);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) {
+      ctx.addIssue({ code: 'custom', path: [name], message: 'Use HTTPS for production URLs' });
+    }
+  }
 });
 
 let cachedEnv = null;

@@ -1,6 +1,8 @@
 import net from 'node:net';
 import dns from 'node:dns/promises';
 
+export { sanitizeRedirectPath } from '@/utils/sanitize';
+
 const PRIVATE_IPV4_CIDRS = [
   /^10\./,
   /^127\./,
@@ -9,7 +11,19 @@ const PRIVATE_IPV4_CIDRS = [
   /^192\.168\./,
   /^0\./,
   /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
+  /^192\.(0\.(0|2)|88\.99)\./,
+  /^198\.(1[89]\.|51\.100\.)/,
+  /^203\.0\.113\./,
+  /^(22[4-9]|23\d|24\d|25[0-5])\./,
 ];
+
+const ipv6GlobalUnicast = new net.BlockList();
+ipv6GlobalUnicast.addSubnet('2000::', 3, 'ipv6');
+const reservedIpv6Ranges = new net.BlockList();
+reservedIpv6Ranges.addSubnet('2001::', 23, 'ipv6');
+reservedIpv6Ranges.addSubnet('2001:db8::', 32, 'ipv6');
+reservedIpv6Ranges.addSubnet('2002::', 16, 'ipv6');
+reservedIpv6Ranges.addSubnet('3fff::', 20, 'ipv6');
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -30,12 +44,10 @@ export function isPrivateIp(ip) {
     return PRIVATE_IPV4_CIDRS.some((rx) => rx.test(normalized));
   }
   if (net.isIPv6(ip)) {
-    const lower = ip.toLowerCase();
-    return lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80') || lower === '::1';
+    return !ipv6GlobalUnicast.check(ip, 'ipv6') || reservedIpv6Ranges.check(ip, 'ipv6');
   }
   return true;
 }
-
 /**
  * Validates external URLs (e.g., job imports, portfolio links) against SSRF risks.
  * Blocks non-http(s), credentials in URL, localhost, private IPv4/IPv6 ranges, and cloud metadata endpoints.
@@ -58,7 +70,7 @@ export function validateSafeExternalUrl(rawUrl) {
     return { valid: false, reason: 'Credentials inside URL are prohibited' };
   }
 
-  const hostname = parsed.hostname.toLowerCase();
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$|\.$/g, '');
   if (BLOCKED_HOSTNAMES.has(hostname) || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
     return { valid: false, reason: 'Internal or metadata hosts are blocked' };
   }
@@ -88,40 +100,4 @@ export async function resolveAndVerifyPublicUrl(rawUrl) {
   } catch {
     return { valid: false, reason: 'Unable to resolve external hostname safely' };
   }
-}
-
-const ALLOWED_REDIRECT_PREFIXES = [
-  '/dashboard',
-  '/onboarding',
-  '/applications',
-  '/opportunities',
-  '/placements',
-  '/interviews',
-  '/offers',
-  '/coding',
-  '/dsa',
-  '/resumes',
-  '/roadmap',
-  '/networking',
-  '/calendar',
-  '/tasks',
-  '/analytics',
-  '/assistant',
-  '/integrations',
-  '/notifications',
-  '/settings',
-  '/help',
-  '/coordinator',
-  '/admin',
-];
-
-export function sanitizeRedirectPath(nextPath, fallback = '/dashboard') {
-  if (!nextPath || typeof nextPath !== 'string') return fallback;
-  const trimmed = nextPath.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-    return fallback;
-  }
-  const cleanPath = trimmed.split('?')[0];
-  const allowed = ALLOWED_REDIRECT_PREFIXES.some((prefix) => cleanPath === prefix || cleanPath.startsWith(`${prefix}/`));
-  return allowed ? trimmed : fallback;
 }

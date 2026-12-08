@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import {
@@ -25,7 +26,7 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'apps-write' });
-    const input = createApplicationSchema.parse(await request.json());
+    const input = createApplicationSchema.parse(await readJson(request));
     const app = await createApplication(ctx.user.id, input);
     return apiSuccess(app, undefined, 201);
   } catch (error) {
@@ -36,7 +37,7 @@ export async function POST(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'apps-bulk' });
-    const input = bulkApplicationActionSchema.parse(await request.json());
+    const input = bulkApplicationActionSchema.parse(await readJson(request));
     const result = await bulkUpdateApplications(ctx.user.id, input);
     return apiSuccess(result);
   } catch (error) {

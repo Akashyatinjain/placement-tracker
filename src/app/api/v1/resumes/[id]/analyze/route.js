@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
@@ -19,7 +20,7 @@ export async function POST(request, { params }) {
     if (!resume) throw new NotFoundError('Resume not found');
     assertOwnership(resume, ctx.user.id, 'Resume');
 
-    const body = analyzeBodySchema.parse(await request.json().catch(() => ({})));
+    const body = analyzeBodySchema.parse(await readJson(request, { optional: true }));
     const result = await analyzeResumeDocument({
       userId: ctx.user.id,
       resume,

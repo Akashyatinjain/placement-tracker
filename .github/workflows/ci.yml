@@ -69,4 +69,4 @@ jobs:
         run: npm run build
 
       - name: Security Audit (High/Critical)
-        run: npm audit --audit-level=high || true
+        run: npm audit --audit-level=high

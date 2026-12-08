@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { handleApiError } from '@/lib/errors';
+import { ForbiddenError, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { assertInstitutionCoordinator } from '@/server/policies/access';
 import { escapeCsvCell } from '@/utils/sanitize';
@@ -15,11 +15,12 @@ export async function GET(request) {
     const url = new URL(request.url);
     let institutionId = url.searchParams.get('institutionId');
 
-    if (!institutionId) {
+    if (!institutionId && ctx.user.role === USER_ROLES.COORDINATOR) {
       const m = await prisma.institutionMembership.findFirst({
         where: { userId: ctx.user.id, role: USER_ROLES.COORDINATOR, isAuthorized: true },
       });
-      institutionId = m?.institutionId || '';
+      if (!m) throw new ForbiddenError('You are not an authorized placement coordinator for any institution');
+      institutionId = m.institutionId;
     }
 
     if (institutionId) {
@@ -34,7 +35,6 @@ export async function GET(request) {
             user: {
               select: {
                 name: true,
-                email: true,
                 studentProfile: { select: { department: true, graduationYear: true, currentCgpa: true } },
               },
             },

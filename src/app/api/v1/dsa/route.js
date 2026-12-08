@@ -1,9 +1,11 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, AppError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { dsaProblemSchema, dsaProgressSchema } from '@/server/validators/career';
 import { DSA_TOPICS } from '@/constants';
+import { assertOwnedReference } from '@/server/policies/access';
 
 const postActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('CREATE_PROBLEM'), data: dsaProblemSchema }),
@@ -30,7 +32,7 @@ export async function GET(request) {
       OR: [{ isCurated: true }, { userId: ctx.user.id }],
     };
     if (topic) where.topic = topic;
-    if (difficulty) where.difficulty = difficulty;
+    if (difficulty) where.difficulty = z.enum(['EASY', 'MEDIUM', 'HARD']).parse(difficulty);
 
     const [problems, progressList, studySheets] = await Promise.all([
       prisma.codingProblem.findMany({
@@ -82,9 +84,10 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'dsa-write' });
-    const parsed = postActionSchema.parse(await request.json());
+    const parsed = postActionSchema.parse(await readJson(request));
 
     if (parsed.action === 'CREATE_PROBLEM') {
+      await assertOwnedReference(prisma.studySheet, parsed.data.studySheetId, ctx.user.id, 'Study sheet');
       const problem = await prisma.codingProblem.create({
         data: {
           userId: ctx.user.id,
@@ -94,14 +97,11 @@ export async function POST(request) {
           difficulty: parsed.data.difficulty,
           topic: parsed.data.topic,
           isCurated: false,
-        },
-      });
-      await prisma.problemProgress.create({
-        data: {
-          userId: ctx.user.id,
-          problemId: problem.id,
-          studySheetId: parsed.data.studySheetId || null,
-          status: 'TODO',
+          progress: { create: {
+            userId: ctx.user.id,
+            studySheetId: parsed.data.studySheetId || null,
+            status: 'TODO',
+          } },
         },
       });
       return apiSuccess(problem, undefined, 201);
@@ -122,6 +122,7 @@ export async function POST(request) {
     if (parsed.action === 'UPDATE_PROGRESS') {
       const { problemId, status, timeSpentMinutes, solutionNotes, isBookmarked, studySheetId, scheduleRevision } =
         parsed.data;
+      await assertOwnedReference(prisma.studySheet, studySheetId, ctx.user.id, 'Study sheet');
       const existingProblem = await prisma.codingProblem.findUnique({ where: { id: problemId } });
       if (!existingProblem || (!existingProblem.isCurated && existingProblem.userId !== ctx.user.id)) {
         throw new AppError('DSA problem not accessible', 404, 'NOT_FOUND');
@@ -147,7 +148,7 @@ export async function POST(request) {
           ...(typeof timeSpentMinutes === 'number' ? { timeSpentMinutes } : {}),
           ...(solutionNotes !== undefined ? { solutionNotes } : {}),
           ...(typeof isBookmarked === 'boolean' ? { isBookmarked } : {}),
-          ...(studySheetId !== undefined ? { studySheetId } : {}),
+          ...(studySheetId !== undefined ? { studySheetId: studySheetId || null } : {}),
           attempts: { increment: 1 },
           completedAt: status === 'SOLVED' ? prev?.completedAt || new Date() : prev?.completedAt,
           revisionInterval: nextInterval,

@@ -1,5 +1,4 @@
 import { prisma } from '@/lib/prisma';
-import { getProviderCapabilities } from '@/config/env';
 import { apiSuccess } from '@/lib/errors';
 
 export async function GET() {
@@ -10,11 +9,9 @@ export async function GET() {
     dbStatus = 'unreachable';
   }
 
-  const caps = getProviderCapabilities();
   return apiSuccess({
     status: dbStatus === 'healthy' ? 'ok' : 'degraded',
     database: dbStatus,
-    capabilities: caps,
     timestamp: new Date().toISOString(),
-  });
+  }, undefined, dbStatus === 'healthy' ? 200 : 503);
 }

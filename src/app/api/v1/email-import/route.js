@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
@@ -18,7 +19,7 @@ const parseSchema = z.object({
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'email-import' });
-    const input = parseSchema.parse(await request.json());
+    const input = parseSchema.parse(await readJson(request));
 
     if (input.action === 'CONFIRM_CREATE') {
       const app = await createApplication(ctx.user.id, {

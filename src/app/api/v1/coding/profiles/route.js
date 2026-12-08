@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
@@ -21,7 +22,7 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'coding-profiles-write' });
-    const input = codingProfileSchema.parse(await request.json());
+    const input = codingProfileSchema.parse(await readJson(request));
     const meta = CODING_PLATFORMS.find((p) => p.id === input.platform);
     const defaultUrl = meta ? `${meta.baseUrl}${encodeURIComponent(input.username)}` : null;
 

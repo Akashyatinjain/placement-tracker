@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
+import { sanitizeRedirectPath } from '@/utils/sanitize';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -41,7 +42,7 @@ function TwoFactorInner() {
           return;
         }
       } else {
-        const res = await authClient.twoFactor.verifyTotp({ code: code.trim(), trustDevice: true });
+        const res = await authClient.twoFactor.verifyTotp({ code: code.trim() });
         if (res?.error) {
           toast.error(res.error.message || 'Invalid authenticator code');
           return;
@@ -49,7 +50,7 @@ function TwoFactorInner() {
       }
 
       toast.success('Two-factor authentication verified');
-      router.push('/dashboard');
+      router.push(sanitizeRedirectPath(searchParams.get('next')));
       router.refresh();
     } catch {
       toast.error('Unable to verify code');

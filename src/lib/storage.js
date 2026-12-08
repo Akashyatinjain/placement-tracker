@@ -11,7 +11,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getEnv, getProviderCapabilities } from '@/config/env';
 import { AppError } from '@/lib/errors';
 
-const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 
 const ALLOWED_DOCUMENT_TYPES = {
   'application/pdf': {
@@ -57,9 +57,10 @@ export async function validateUploadedDocument({ fileName, mimeType, buffer }) {
     throw new AppError('File exceeds maximum allowed size of 5 MB', 400, 'FILE_TOO_LARGE');
   }
 
-  const cleanName = path.basename(fileName).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const ext = path.extname(cleanName).toLowerCase();
-  const rule = ALLOWED_DOCUMENT_TYPES[mimeType];
+  const baseName = path.basename(path.win32.basename(fileName));
+  const ext = path.extname(baseName).toLowerCase();
+  const cleanName = `${path.basename(baseName, path.extname(baseName)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 130)}${ext}`;
+  const rule = Object.hasOwn(ALLOWED_DOCUMENT_TYPES, mimeType) ? ALLOWED_DOCUMENT_TYPES[mimeType] : null;
 
   if (!rule || !rule.extensions.includes(ext)) {
     throw new AppError('Only PDF and DOCX files are permitted', 400, 'UNSUPPORTED_FILE_TYPE');
@@ -83,6 +84,8 @@ export async function validateUploadedDocument({ fileName, mimeType, buffer }) {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream', 'x-file-name': cleanName },
       body: buffer,
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
       throw new AppError('Document failed malware scanning', 400, 'MALWARE_SCAN_REJECTED');
@@ -130,11 +133,17 @@ export async function getPrivateObjectSignedUrl({ storageKey, storageProvider, e
   const caps = getProviderCapabilities();
   const env = getEnv();
 
-  if (storageProvider === 's3' && caps.s3) {
+  if (storageProvider === 's3') {
+    if (!caps.s3) throw new AppError('Private object storage is unavailable', 503, 'STORAGE_UNAVAILABLE');
     const client = getS3Client();
     return getSignedUrl(
       client,
-      new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey }),
+      new GetObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: storageKey,
+        ResponseContentDisposition: 'attachment',
+        ResponseCacheControl: 'private, no-store',
+      }),
       { expiresIn: expiresInSeconds }
     );
   }
@@ -150,8 +159,9 @@ export async function getPrivateObjectSignedUrl({ storageKey, storageProvider, e
 
 export async function readLocalPrivateObject({ storageKey, exp, sig }) {
   const env = getEnv();
-  if (!storageKey || !exp || !sig) {
-    throw new AppError('Missing signed file parameters', 400, 'INVALID_SIGNATURE');
+  if (!storageKey || typeof exp !== 'string' || !/^\d{13}$/.test(exp) ||
+      typeof sig !== 'string' || !/^[a-f0-9]{64}$/.test(sig)) {
+    throw new AppError('Invalid signed file parameters', 400, 'INVALID_SIGNATURE');
   }
   if (Date.now() > Number(exp)) {
     throw new AppError('Signed file link has expired', 403, 'LINK_EXPIRED');
@@ -160,7 +170,7 @@ export async function readLocalPrivateObject({ storageKey, exp, sig }) {
     .createHmac('sha256', env.BETTER_AUTH_SECRET)
     .update(`${storageKey}:${exp}`)
     .digest('hex');
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+  if (!crypto.timingSafeEqual(Buffer.from(sig, 'hex'), Buffer.from(expected, 'hex'))) {
     throw new AppError('Invalid file signature', 403, 'INVALID_SIGNATURE');
   }
 
@@ -177,7 +187,8 @@ export async function deletePrivateObject({ storageKey, storageProvider }) {
   const env = getEnv();
   if (!storageKey) return;
 
-  if (storageProvider === 's3' && caps.s3) {
+  if (storageProvider === 's3') {
+    if (!caps.s3) throw new AppError('Private object storage is unavailable', 503, 'STORAGE_UNAVAILABLE');
     const client = getS3Client();
     await client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey }));
     return;

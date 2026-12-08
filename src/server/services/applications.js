@@ -1,23 +1,27 @@
 import { prisma } from '@/lib/prisma';
+import { z } from 'zod';
 import { NotFoundError, AppError } from '@/lib/errors';
-import { assertOwnership } from '@/server/policies/access';
+import { assertOwnedReference, assertOwnership, visibleOpportunities } from '@/server/policies/access';
 import { dispatchNotification } from '@/server/services/notifications';
+import { syncSourceCalendarEvent } from '@/server/services/reminders';
 import { escapeCsvCell } from '@/utils/sanitize';
-import { APPLICATION_STATUS_META } from '@/constants';
+import { APPLICATION_STATUSES, APPLICATION_STATUS_META } from '@/constants';
+
+const listFilters = z.object({
+  search: z.string().max(200).default(''),
+  status: z.enum(APPLICATION_STATUSES).or(z.literal('')).default(''),
+  category: z.enum(['ON_CAMPUS', 'OFF_CAMPUS']).or(z.literal('')).default(''),
+  employmentType: z.enum(['FULL_TIME', 'INTERNSHIP', 'CONTRACT', 'PART_TIME']).or(z.literal('')).default(''),
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).or(z.literal('')).default(''),
+  archived: z.enum(['true', 'false']).default('false'),
+  sortBy: z.string().default('updatedAt'),
+  sortDir: z.enum(['asc', 'desc']).default('desc'),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
 
 export async function listApplications(userId, query = {}) {
-  const {
-    search = '',
-    status = '',
-    category = '',
-    employmentType = '',
-    priority = '',
-    archived = 'false',
-    sortBy = 'updatedAt',
-    sortDir = 'desc',
-    page = 1,
-    limit = 50,
-  } = query;
+  const { search, status, category, employmentType, priority, archived, sortBy, sortDir, page, limit } = listFilters.parse(query);
 
   const where = {
     userId,
@@ -39,38 +43,47 @@ export async function listApplications(userId, query = {}) {
 
   const allowedSorts = ['updatedAt', 'createdAt', 'appliedAt', 'deadline', 'companyName', 'salaryAmount', 'priority'];
   const safeSortBy = allowedSorts.includes(sortBy) ? sortBy : 'updatedAt';
-  const safeSortDir = sortDir === 'asc' ? 'asc' : 'desc';
-
-  const take = Math.min(200, Math.max(1, Number(limit) || 50));
-  const skip = (Math.max(1, Number(page) || 1) - 1) * take;
+  const skip = (page - 1) * limit;
 
   const [items, total] = await Promise.all([
     prisma.jobApplication.findMany({
       where,
-      orderBy: [{ [safeSortBy]: safeSortDir }, { kanbanOrder: 'asc' }],
+      orderBy: [{ [safeSortBy]: sortDir }, { kanbanOrder: 'asc' }, { id: 'asc' }],
       skip,
-      take,
+      take: limit,
       include: {
-        resume: { select: { id: true, title: true } },
-        _count: { select: { interviews: true, notes: true, documents: true } },
+        resume: { select: { id: true, title: true, userId: true } },
+        _count: { select: {
+          interviews: { where: { userId } },
+          notes: { where: { userId } },
+          documents: { where: { userId } },
+        } },
       },
     }),
     prisma.jobApplication.count({ where }),
   ]);
 
   return {
-    items,
+    items: items.map(omitUnownedResume),
     pagination: {
       total,
-      page: Math.max(1, Number(page) || 1),
-      limit: take,
-      totalPages: Math.max(1, Math.ceil(total / take)),
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
     },
   };
 }
 
-export async function createApplication(userId, input) {
-  return prisma.$transaction(async (tx) => {
+function omitUnownedResume({ resume, ...application }) {
+  if (resume?.userId !== application.userId) return { ...application, resumeId: null, resume: null };
+  const { userId: _owner, ...details } = resume;
+  return { ...application, resume: details };
+}
+
+export async function createApplication(userId, input, transaction) {
+  async function create(tx) {
+    await assertOwnedReference(tx.resume, input.resumeId, userId, 'Resume');
+    await verifyOpportunity(tx, input.opportunityId, userId);
     const app = await tx.jobApplication.create({
       data: {
         userId,
@@ -110,38 +123,42 @@ export async function createApplication(userId, input) {
     });
 
     if (app.deadline) {
-      await tx.calendarEvent.create({
-        data: {
-          userId,
-          title: `${app.companyName} — ${app.jobTitle} Deadline`,
-          eventType: 'DEADLINE',
-          startAt: app.deadline,
-          sourceEntityType: 'JobApplication',
-          sourceEntityId: app.id,
-        },
-      });
+      await syncApplicationDeadline(tx, app);
     }
 
     return app;
+  }
+  return transaction ? create(transaction) : prisma.$transaction(create);
+}
+
+function syncApplicationDeadline(db, app) {
+  return syncSourceCalendarEvent(db, {
+    userId: app.userId, sourceEntityType: 'JobApplication', sourceEntityId: app.id,
+    eventType: 'DEADLINE', startAt: app.deadline, title: `${app.companyName} — ${app.jobTitle} Deadline`,
   });
+}
+
+async function verifyOpportunity(tx, id, userId) {
+  if (id && !(await tx.jobOpportunity.findUnique({ where: { id, ...visibleOpportunities(userId) }, select: { id: true } }))) {
+    throw new NotFoundError('Opportunity not found');
+  }
 }
 
 export async function getApplicationDetail(userId, applicationId) {
   const app = await prisma.jobApplication.findUnique({
-    where: { id: applicationId },
+    where: { id: applicationId, userId },
     include: {
-      resume: { select: { id: true, title: true, targetRole: true } },
+      resume: { select: { id: true, title: true, targetRole: true, userId: true } },
       statusHistory: { orderBy: { changedAt: 'desc' } },
-      notes: { orderBy: { createdAt: 'desc' } },
-      documents: { orderBy: { createdAt: 'desc' } },
-      interviews: { orderBy: { scheduledAt: 'asc' } },
-      assessments: { orderBy: { deadline: 'asc' } },
-      offers: true,
+      notes: { where: { userId }, orderBy: { createdAt: 'desc' } },
+      documents: { where: { userId }, orderBy: { createdAt: 'desc' } },
+      interviews: { where: { userId }, orderBy: { scheduledAt: 'asc' } },
+      assessments: { where: { userId }, orderBy: { deadline: 'asc' } },
+      offers: { where: { userId } },
     },
   });
   if (!app) throw new NotFoundError('Application not found');
-  assertOwnership(app, userId, 'Application');
-  return app;
+  return omitUnownedResume(app);
 }
 
 export async function updateApplication(userId, applicationId, input) {
@@ -152,6 +169,8 @@ export async function updateApplication(userId, applicationId, input) {
   const statusChanged = input.status && input.status !== existing.status;
 
   return prisma.$transaction(async (tx) => {
+    await assertOwnedReference(tx.resume, input.resumeId, userId, 'Resume');
+    await verifyOpportunity(tx, input.opportunityId, userId);
     const updated = await tx.jobApplication.update({
       where: { id: applicationId },
       data: {
@@ -159,6 +178,8 @@ export async function updateApplication(userId, applicationId, input) {
         companyLogo: input.companyLogo === '' ? null : input.companyLogo,
         applicationUrl: input.applicationUrl === '' ? null : input.applicationUrl,
         recruiterEmail: input.recruiterEmail === '' ? null : input.recruiterEmail,
+        resumeId: input.resumeId === '' ? null : input.resumeId,
+        opportunityId: input.opportunityId === '' ? null : input.opportunityId,
         appliedAt: input.appliedAt ? new Date(input.appliedAt) : input.appliedAt === null ? null : undefined,
         deadline: input.deadline ? new Date(input.deadline) : input.deadline === null ? null : undefined,
         followUpDate: input.followUpDate ? new Date(input.followUpDate) : input.followUpDate === null ? null : undefined,
@@ -174,6 +195,10 @@ export async function updateApplication(userId, applicationId, input) {
           note: `Updated status to ${APPLICATION_STATUS_META[input.status]?.label || input.status}`,
         },
       });
+    }
+
+    if (input.deadline !== undefined || input.companyName !== undefined || input.jobTitle !== undefined) {
+      await syncApplicationDeadline(tx, updated);
     }
 
     return updated;
@@ -226,7 +251,10 @@ export async function deleteApplication(userId, applicationId) {
   const existing = await prisma.jobApplication.findUnique({ where: { id: applicationId } });
   if (!existing) throw new NotFoundError('Application not found');
   assertOwnership(existing, userId, 'Application');
-  await prisma.jobApplication.delete({ where: { id: applicationId } });
+  await prisma.$transaction([
+    prisma.jobApplication.delete({ where: { id: applicationId, userId } }),
+    prisma.calendarEvent.deleteMany({ where: { userId, sourceEntityType: 'JobApplication', sourceEntityId: applicationId } }),
+  ]);
   return { deleted: true, id: applicationId };
 }
 
@@ -245,7 +273,10 @@ export async function bulkUpdateApplications(userId, { ids, action, status }) {
   } else if (action === 'UNARCHIVE') {
     await prisma.jobApplication.updateMany({ where: { id: { in: ownedIds } }, data: { isArchived: false } });
   } else if (action === 'DELETE') {
-    await prisma.jobApplication.deleteMany({ where: { id: { in: ownedIds } } });
+    await prisma.$transaction([
+      prisma.jobApplication.deleteMany({ where: { id: { in: ownedIds }, userId } }),
+      prisma.calendarEvent.deleteMany({ where: { userId, sourceEntityType: 'JobApplication', sourceEntityId: { in: ownedIds } } }),
+    ]);
   } else if (action === 'CHANGE_STATUS') {
     if (!status) throw new AppError('Target status is required for bulk status update', 400, 'VALIDATION_ERROR');
     await prisma.$transaction(async (tx) => {

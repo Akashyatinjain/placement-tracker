@@ -116,6 +116,7 @@ export function OnboardingWizard({ initialData }) {
         return;
       }
       toast.success(`Profile saved (${json.data.completionPercent}% complete)`);
+      if (json.data.membershipStatus === 'PENDING') toast.info('Your campus access request is awaiting administrator approval.');
       router.push('/dashboard');
     } catch {
       toast.error('Failed to save profile');

@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
@@ -38,7 +39,7 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'roadmap-write' });
-    const input = createSchema.parse(await request.json());
+    const input = createSchema.parse(await readJson(request));
     const roadmap = await generateCareerRoadmap({
       userId: ctx.user.id,
       targetRole: input.targetRole,
@@ -54,7 +55,7 @@ export async function POST(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'roadmap-patch' });
-    const body = patchSchema.parse(await request.json());
+    const body = patchSchema.parse(await readJson(request));
     const milestone = await prisma.roadmapMilestone.findUnique({
       where: { id: body.milestoneId },
       include: { roadmap: { select: { userId: true } } },

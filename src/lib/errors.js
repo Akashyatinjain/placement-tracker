@@ -56,7 +56,7 @@ export class RateLimitError extends AppError {
 export function apiSuccess(data, meta = undefined, status = 200) {
   return NextResponse.json(
     meta ? { success: true, data, meta } : { success: true, data },
-    { status }
+    { status, headers: { 'Cache-Control': 'no-store' } }
   );
 }
 
@@ -120,6 +120,14 @@ export function handleApiError(error) {
       },
       { status: 404 }
     );
+  }
+
+  if (error?.code === 'P2003') {
+    return handleApiError(new AppError('A linked record is missing or still in use', 409, 'REFERENCE_CONFLICT'));
+  }
+
+  if (error?.code === 'P2034') {
+    return handleApiError(new ConflictError('Another update was saved at the same time. Please retry.'));
   }
 
   if (process.env.NODE_ENV !== 'production') {

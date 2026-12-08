@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { createApplicationSchema, changeApplicationStatusSchema } from '@/server/validators/applications';
+import { createApplicationSchema, changeApplicationStatusSchema, updateApplicationSchema } from '@/server/validators/applications';
 import { onboardingSchema } from '@/server/validators/onboarding';
 import { offerSchema, placementDriveSchema } from '@/server/validators/career';
+import { patchSchema } from '@/server/validators/common';
 
 describe('Domain Input Validators (Zod)', () => {
   it('validates a complete job application payload', () => {
@@ -28,6 +29,12 @@ describe('Domain Input Validators (Zod)', () => {
   it('validates application status transition payload', () => {
     expect(changeApplicationStatusSchema.safeParse({ status: 'TECHNICAL_INTERVIEW', note: 'Round 1' }).success).toBe(true);
     expect(changeApplicationStatusSchema.safeParse({ status: 'BOGUS' }).success).toBe(false);
+  });
+
+  it('only returns submitted fields for partial updates', () => {
+    expect(updateApplicationSchema.parse({ notesSummary: 'Interview notes', deadline: null }))
+      .toEqual({ notesSummary: 'Interview notes', deadline: null });
+    expect(patchSchema(offerSchema).parse({ decisionStatus: 'ACCEPTED' })).toEqual({ decisionStatus: 'ACCEPTED' });
   });
 
   it('applies Asia/Kolkata and INR defaults during student onboarding', () => {

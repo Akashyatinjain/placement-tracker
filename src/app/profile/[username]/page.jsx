@@ -4,12 +4,13 @@ import { Code2, ExternalLink, GitBranch, GraduationCap, ShieldCheck } from 'luci
 import { prisma } from '@/lib/prisma';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { httpUrl } from '@/server/validators/common';
 
 export default async function PublicCareerProfilePage({ params }) {
   const { username } = await params;
 
   const publicProfile = await prisma.publicProfile.findUnique({
-    where: { username },
+    where: { username, isEnabled: true, user: { isSuspended: false, deletedAt: null } },
     include: {
       user: {
         select: {
@@ -29,7 +30,7 @@ export default async function PublicCareerProfilePage({ params }) {
           skills: { select: { name: true } },
           projects: { where: { isFeatured: true }, select: { id: true, title: true, summary: true, techStack: true, repoUrl: true, liveUrl: true } },
           codingProfiles: { include: { statistics: true } },
-          connectedIntegrations: { where: { provider: 'github' }, select: { externalUsername: true, cachedSnapshot: true } },
+          connectedIntegrations: { where: { provider: 'github', status: { in: ['CONNECTED', 'MANUAL_PROFILE'] } }, select: { cachedSnapshot: true } },
         },
       },
     },
@@ -42,6 +43,8 @@ export default async function PublicCareerProfilePage({ params }) {
   const u = publicProfile.user;
   const sp = u.studentProfile;
   const gh = u.connectedIntegrations?.[0]?.cachedSnapshot;
+  const githubUrl = httpUrl.safeParse(sp?.githubUrl).data;
+  const linkedinUrl = httpUrl.safeParse(sp?.linkedinUrl).data;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] px-4 py-12 text-[#0F172A] dark:bg-[#0B1120] dark:text-[#F8FAFC]">
@@ -56,13 +59,13 @@ export default async function PublicCareerProfilePage({ params }) {
             {publicProfile.intro ? <p className="mt-3 max-w-2xl text-sm text-slate-600 dark:text-slate-400">{publicProfile.intro}</p> : null}
           </div>
           <div className="flex flex-wrap gap-2">
-            {publicProfile.showGithub && sp?.githubUrl ? (
-              <a href={sp.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
+            {publicProfile.showGithub && githubUrl ? (
+              <a href={githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
                 GitHub <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
-            {publicProfile.showLinkedin && sp?.linkedinUrl ? (
-              <a href={sp.linkedinUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
+            {publicProfile.showLinkedin && linkedinUrl ? (
+              <a href={linkedinUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
                 LinkedIn <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}

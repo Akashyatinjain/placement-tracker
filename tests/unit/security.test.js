@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { validateSafeExternalUrl, sanitizeRedirectPath } from '@/utils/url-safety';
 import { escapeCsvCell, sanitizeUntrustedText, wrapUntrustedBlock } from '@/utils/sanitize';
 import { encryptSecret, decryptSecret } from '@/lib/encryption';
-import { evaluateDriveEligibility, assertOwnership, assertRole } from '@/server/policies/access';
+import { evaluateDriveEligibility, assertOwnership, assertRecentAuth, assertRole } from '@/server/policies/access';
 import { validateUploadedDocument } from '@/lib/storage';
+import { readJson } from '@/lib/request-body';
 
 describe('Application Security & Authorization Policies', () => {
   it('blocks SSRF internal, loopback, and cloud metadata URLs', () => {
@@ -46,6 +47,21 @@ describe('Application Security & Authorization Policies', () => {
     expect(() =>
       assertRole({ user: { role: 'STUDENT', twoFactorEnabled: true }, mfaVerified: false }, ['STUDENT'])
     ).toThrow();
+  });
+
+  it('measures recent authentication from session creation', () => {
+    const user = { id: 'user-a', twoFactorEnabled: false };
+    const now = Date.now();
+    expect(() => assertRecentAuth({ user, session: { createdAt: new Date(now - 60_000) } })).not.toThrow();
+    expect(() => assertRecentAuth({ user, session: { createdAt: new Date(now - 20 * 60_000), updatedAt: new Date(now) } }))
+      .toThrow(/reauthenticate/i);
+  });
+
+  it('validates JSON and enforces the body limit while reading', async () => {
+    const request = (body) => new Request('http://localhost/api', { method: 'POST', body });
+    await expect(readJson(request('{"ok":true}'))).resolves.toEqual({ ok: true });
+    await expect(readJson(request('{'))).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_JSON' });
+    await expect(readJson(request('{"ok":true}'), { maxBytes: 5 })).rejects.toMatchObject({ statusCode: 413 });
   });
 
   it('returns INCOMPLETE_PROFILE instead of guessing when eligibility fields are missing', () => {

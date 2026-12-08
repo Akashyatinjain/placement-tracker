@@ -6,10 +6,12 @@ import { passkey } from '@better-auth/passkey';
 import { prisma } from '@/lib/prisma';
 import { getEnv, getProviderCapabilities } from '@/config/env';
 import { sendTransactionalEmail } from '@/lib/email';
+import { escapeHtml } from '@/utils/sanitize';
 import { DEFAULT_CURRENCY, DEFAULT_LOCALE, DEFAULT_TIMEZONE, NOTIFICATION_CATEGORIES_LIST } from '@/constants/notifications';
 
 const env = getEnv();
 const caps = getProviderCapabilities();
+const MFA_VERIFICATION_PATHS = new Set(['/two-factor/verify-totp', '/two-factor/verify-backup-code', '/two-factor/verify-otp']);
 
 function buildSocialProviders() {
   const providers = {};
@@ -69,7 +71,7 @@ export const auth = betterAuth({
         to: user.email,
         subject: 'Reset your PlacePilot AI password',
         text: `Reset your password using this single-use link (expires in 1 hour): ${url}`,
-        html: `<p>Hello ${user.name || 'there'},</p><p>We received a request to reset your PlacePilot AI password.</p><p><a href="${url}">Reset Password</a></p><p>If you did not request this, you can safely ignore this email.</p>`,
+        html: `<p>Hello ${escapeHtml(user.name || 'there')},</p><p>We received a request to reset your PlacePilot AI password.</p><p><a href="${escapeHtml(url)}">Reset Password</a></p><p>If you did not request this, you can safely ignore this email.</p>`,
       });
     },
     async onPasswordReset({ user }) {
@@ -80,7 +82,7 @@ export const auth = betterAuth({
           severity: 'INFO',
           metadata: { source: 'email-reset' },
         },
-      });
+      }).catch(() => {});
     },
   },
   emailVerification: {
@@ -92,7 +94,7 @@ export const auth = betterAuth({
         to: user.email,
         subject: 'Verify your PlacePilot AI email address',
         text: `Verify your email address: ${url}`,
-        html: `<p>Welcome to PlacePilot AI, ${user.name || 'there'}.</p><p><a href="${url}">Verify Email Address</a></p><p>This link expires in 1 hour.</p>`,
+        html: `<p>Welcome to PlacePilot AI, ${escapeHtml(user.name || 'there')}.</p><p><a href="${escapeHtml(url)}">Verify Email Address</a></p><p>This link expires in 1 hour.</p>`,
       });
     },
   },
@@ -125,7 +127,7 @@ export const auth = betterAuth({
       },
     },
     deleteUser: {
-      enabled: true,
+      enabled: false,
     },
   },
   session: {
@@ -162,7 +164,7 @@ export const auth = betterAuth({
     customRules: {
       '/sign-in/email': { window: 60, max: 10 },
       '/sign-up/email': { window: 60, max: 6 },
-      '/forget-password': { window: 60, max: 5 },
+      '/request-password-reset': { window: 60, max: 5 },
       '/sign-in/magic-link': { window: 60, max: 5 },
     },
   },
@@ -224,6 +226,13 @@ export const auth = betterAuth({
             .catch(() => {});
         },
       },
+      update: {
+        after: async (user, ctx) => {
+          if (user.twoFactorEnabled && MFA_VERIFICATION_PATHS.has(ctx?.path)) {
+            await prisma.session.updateMany({ where: { userId: user.id }, data: { twoFactorVerified: false } });
+          }
+        },
+      },
     },
     session: {
       create: {
@@ -235,12 +244,10 @@ export const auth = betterAuth({
           if (!user || user.isSuspended || user.deletedAt) {
             return false;
           }
-          const path = ctx?.path || '';
-          const verifiedOnTwoFactorFlow = path.includes('two-factor') || path.includes('verify-totp') || path.includes('verify-backup-code');
           return {
             data: {
               ...session,
-              twoFactorVerified: !user.twoFactorEnabled || verifiedOnTwoFactorFlow,
+              twoFactorVerified: user.twoFactorEnabled && MFA_VERIFICATION_PATHS.has(ctx?.path),
             },
           };
         },
@@ -289,7 +296,7 @@ export const auth = betterAuth({
                 to: user.email,
                 subject: 'Security Alert: New sign-in to PlacePilot AI',
                 text: `Hello ${user.name || ''}, a new sign-in occurred from IP ${session.ipAddress || 'unknown'}. Visit /settings/security if you did not authorize this.`,
-                html: `<p>Hello ${user.name || 'there'},</p><p>A new sign-in to your PlacePilot AI account was detected from IP <strong>${session.ipAddress || 'unknown'}</strong>.</p><p>If this was not you, revoke your active sessions immediately from Security Settings.</p>`,
+                html: `<p>Hello ${escapeHtml(user.name || 'there')},</p><p>A new sign-in to your PlacePilot AI account was detected from IP <strong>${escapeHtml(session.ipAddress || 'unknown')}</strong>.</p><p>If this was not you, revoke your active sessions immediately from Security Settings.</p>`,
               }).catch(() => {});
             }
           }
@@ -314,7 +321,7 @@ export const auth = betterAuth({
           to: email,
           subject: 'Your PlacePilot AI sign-in magic link',
           text: `Sign in to PlacePilot AI (single-use link, expires in 5 minutes): ${url}`,
-          html: `<p>Click below to sign in to PlacePilot AI. This link is single-use and expires in 5 minutes.</p><p><a href="${url}">Sign in to PlacePilot AI</a></p>`,
+        html: `<p>Click below to sign in to PlacePilot AI. This link is single-use and expires in 5 minutes.</p><p><a href="${escapeHtml(url)}">Sign in to PlacePilot AI</a></p>`,
         });
       },
     }),

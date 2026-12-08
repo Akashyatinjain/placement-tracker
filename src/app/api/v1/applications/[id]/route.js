@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import {
@@ -22,7 +23,7 @@ export async function PATCH(request, { params }) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'app-update' });
     const { id } = await params;
-    const input = updateApplicationSchema.parse(await request.json());
+    const input = updateApplicationSchema.parse(await readJson(request));
     const updated = await updateApplication(ctx.user.id, id, input);
     return apiSuccess(updated);
   } catch (error) {

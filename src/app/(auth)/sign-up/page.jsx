@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
+import { useTurnstile } from '@/components/shared/turnstile';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -33,6 +34,7 @@ const signUpSchema = z
 export default function SignUpPage() {
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
+  const turnstile = useTurnstile();
 
   const form = useForm({
     resolver: zodResolver(signUpSchema),
@@ -40,6 +42,7 @@ export default function SignUpPage() {
   });
 
   async function onSubmit(values) {
+    if (!turnstile.ready) return;
     setSubmitting(true);
     try {
       const res = await authClient.signUp.email({
@@ -47,16 +50,22 @@ export default function SignUpPage() {
         email: values.email,
         password: values.password,
         callbackURL: '/onboarding',
-      });
+      }, turnstile.requestOptions);
       if (res?.error) {
         toast.error(res.error.message || 'Unable to create account');
         return;
       }
-      toast.success('Account created! Let us customize your career workspace.');
-      router.push('/onboarding');
+      if (res.data?.token) {
+        toast.success('Account created! Let us customize your career workspace.');
+        router.push('/onboarding');
+      } else {
+        toast.success('Check your inbox for a verification link.');
+        router.push('/verify-email');
+      }
     } catch {
       toast.error('Registration failed. Please try again.');
     } finally {
+      turnstile.reset();
       setSubmitting(false);
     }
   }
@@ -103,7 +112,8 @@ export default function SignUpPage() {
           ) : null}
         </div>
 
-        <Button type="submit" className="w-full" disabled={submitting}>
+        {turnstile.widget}
+        <Button type="submit" className="w-full" disabled={submitting || !turnstile.ready}>
           {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Create Account
         </Button>

@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
@@ -18,10 +19,10 @@ const actionSchema = z.discriminatedUnion('action', [
     mockInterviewId: z.string().min(1),
     answers: z.array(
       z.object({
-        question: z.string(),
+        question: z.string().max(1000),
         answer: z.string().max(6000),
       })
-    ).min(1),
+    ).min(1).max(20),
   }),
 ]);
 
@@ -84,7 +85,7 @@ function deterministicEvaluateAnswers(answers) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'ai-mock-interview', rateLimit: 25 });
-    const parsed = actionSchema.parse(await request.json());
+    const parsed = actionSchema.parse(await readJson(request));
 
     if (parsed.action === 'START') {
       const questions = buildFallbackQuestions(parsed.targetRole, parsed.mode, parsed.companyFocus);

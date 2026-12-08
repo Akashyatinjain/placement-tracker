@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
@@ -28,7 +29,7 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'coding-activity-write' });
-    const input = activitySchema.parse(await request.json());
+    const input = activitySchema.parse(await readJson(request));
     const normalizedDate = new Date(`${input.activityDate.slice(0, 10)}T00:00:00.000Z`);
 
     const row = await prisma.codingActivity.upsert({

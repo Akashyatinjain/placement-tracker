@@ -1,8 +1,13 @@
+import { readJson } from '@/lib/request-body';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { assertOwnership } from '@/server/policies/access';
 import { taskSchema } from '@/server/validators/career';
+import { patchSchema } from '@/server/validators/common';
+import { z } from 'zod';
+
+const updateTaskSchema = patchSchema(taskSchema).extend({ id: z.string().min(1) });
 
 export async function GET(request) {
   try {
@@ -20,7 +25,7 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'tasks-write' });
-    const input = taskSchema.parse(await request.json());
+    const input = taskSchema.parse(await readJson(request));
     const task = await prisma.task.create({
       data: {
         userId: ctx.user.id,
@@ -29,6 +34,8 @@ export async function POST(request) {
         priority: input.priority,
         dueDate: input.dueDate ? new Date(input.dueDate) : null,
         isDailyGoal: input.isDailyGoal,
+        isCompleted: input.isCompleted ?? false,
+        completedAt: input.isCompleted ? new Date() : null,
       },
     });
     return apiSuccess(task, undefined, 201);
@@ -40,20 +47,17 @@ export async function POST(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'tasks-patch' });
-    const body = await request.json();
-    if (!body?.id) throw new NotFoundError('Task id is required');
-    const existing = await prisma.task.findUnique({ where: { id: body.id } });
+    const { id, ...input } = updateTaskSchema.parse(await readJson(request));
+    const existing = await prisma.task.findUnique({ where: { id } });
     if (!existing) throw new NotFoundError('Task not found');
     assertOwnership(existing, ctx.user.id, 'Task');
 
-    const { id, ...rest } = body;
-    const input = taskSchema.partial().parse(rest);
     const updated = await prisma.task.update({
       where: { id },
       data: {
         ...input,
-        dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
-        completedAt: input.isCompleted === true ? new Date() : input.isCompleted === false ? null : undefined,
+        dueDate: input.dueDate ? new Date(input.dueDate) : input.dueDate,
+        completedAt: input.isCompleted === true ? existing.completedAt || new Date() : input.isCompleted === false ? null : undefined,
       },
     });
     return apiSuccess(updated);

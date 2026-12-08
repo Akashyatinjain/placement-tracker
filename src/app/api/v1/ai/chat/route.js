@@ -1,9 +1,11 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { generateAiResponse, getAvailableAiProvider } from '@/server/integrations/ai-provider';
 import { sanitizeUntrustedText, wrapUntrustedBlock } from '@/utils/sanitize';
+import { assertOwnedReference } from '@/server/policies/access';
 
 const chatPostSchema = z.object({
   conversationId: z.string().optional().nullable(),
@@ -23,7 +25,7 @@ function buildContextualFallbackReply({ message, apps, interviews, skills, conta
   const nextInterviews = interviews.filter((i) => new Date(i.scheduledAt) >= now && i.result === 'PENDING');
 
   const lines = [
-    'Here is a structured summary computed directly from your saved PlacePilot AI records (AI LLM API key is not configured, so no external model call was made):',
+    'Here is a summary computed from your saved PlacePilot AI records:',
   ];
 
   if (lower.includes('follow') || lower.includes('deadline')) {
@@ -44,7 +46,6 @@ function buildContextualFallbackReply({ message, apps, interviews, skills, conta
     );
   } else {
     lines.push(`• Active tracked applications: ${apps.length} | Upcoming interviews: ${nextInterviews.length} | Recorded skills: ${skills.join(', ') || 'Add skills in Onboarding'}`);
-    lines.push('• Configure GEMINI_API_KEY or OPENAI_API_KEY in your environment to unlock full conversational LLM mentoring.');
   }
 
   return lines.join('\n');
@@ -58,11 +59,11 @@ export async function GET(request) {
       orderBy: { updatedAt: 'desc' },
       take: 20,
       include: {
-        messages: { orderBy: { createdAt: 'asc' }, take: 50 },
+        messages: { orderBy: { createdAt: 'desc' }, take: 50 },
       },
     });
     return apiSuccess({
-      conversations,
+      conversations: conversations.map((conversation) => ({ ...conversation, messages: conversation.messages.reverse() })),
       aiConfigured: Boolean(getAvailableAiProvider()),
       aiDataConsent: ctx.user.preferences?.aiDataConsent ?? false,
     });
@@ -74,7 +75,10 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'ai-chat-write', rateLimit: 30 });
-    const input = chatPostSchema.parse(await request.json());
+    const input = chatPostSchema.parse(await readJson(request));
+    const receivedAt = new Date();
+    await assertOwnedReference(prisma.aIConversation, input.conversationId, ctx.user.id, 'Conversation');
+    const useProvider = Boolean(ctx.user.preferences?.aiDataConsent && getAvailableAiProvider());
 
     const [apps, interviews, skills, contacts, defaultResume] = await Promise.all([
       prisma.jobApplication.findMany({
@@ -91,35 +95,17 @@ export async function POST(request) {
       }),
       prisma.userSkill.findMany({ where: { userId: ctx.user.id }, select: { name: true } }),
       prisma.recruiterContact.findMany({ where: { userId: ctx.user.id }, take: 10, select: { name: true, company: true, referralStatus: true } }),
-      input.includeResumeContext && ctx.user.preferences?.aiDataConsent
+      input.includeResumeContext && useProvider
         ? prisma.resume.findFirst({ where: { userId: ctx.user.id, isDefault: true }, select: { title: true, plainText: true } })
         : null,
     ]);
 
     const skillNames = skills.map((s) => s.name);
-    let conversationId = input.conversationId;
-    if (!conversationId) {
-      const conv = await prisma.aIConversation.create({
-        data: {
-          userId: ctx.user.id,
-          title: sanitizeUntrustedText(input.message, 60),
-        },
-      });
-      conversationId = conv.id;
-    }
-
-    await prisma.aIMessage.create({
-      data: {
-        conversationId,
-        role: 'user',
-        content: input.message,
-      },
-    });
-
-    let assistantReply;
+    const fallbackReply = buildContextualFallbackReply({ message: input.message, apps, interviews, skills: skillNames, contacts });
+    let assistantReply = fallbackReply;
     let providerUsed = 'deterministic-context';
 
-    if (getAvailableAiProvider()) {
+    if (useProvider) {
       try {
         const contextPayload = JSON.stringify({
           skills: skillNames,
@@ -138,34 +124,28 @@ export async function POST(request) {
             defaultResume?.plainText ? wrapUntrustedBlock('user_resume', defaultResume.plainText) : '',
           ].join('\n\n'),
         });
-        assistantReply = aiRes.text;
-        providerUsed = `${aiRes.provider}:${aiRes.model}`;
+        if (aiRes.text.trim()) {
+          assistantReply = aiRes.text;
+          providerUsed = `${aiRes.provider}:${aiRes.model}`;
+        }
       } catch {
-        assistantReply = buildContextualFallbackReply({
-          message: input.message,
-          apps,
-          interviews,
-          skills: skillNames,
-          contacts,
-        });
+        // Keep the local reply when the external provider is unavailable.
       }
-    } else {
-      assistantReply = buildContextualFallbackReply({
-        message: input.message,
-        apps,
-        interviews,
-        skills: skillNames,
-        contacts,
-      });
     }
 
-    const assistantMsg = await prisma.aIMessage.create({
-      data: {
-        conversationId,
+    const { conversationId, assistantMsg } = await prisma.$transaction(async (tx) => {
+      const conversation = input.conversationId
+        ? await tx.aIConversation.update({ where: { id: input.conversationId, userId: ctx.user.id }, data: { updatedAt: new Date() }, select: { id: true } })
+        : await tx.aIConversation.create({ data: { userId: ctx.user.id, title: sanitizeUntrustedText(input.message, 60) }, select: { id: true } });
+      await tx.aIMessage.create({ data: { conversationId: conversation.id, role: 'user', content: input.message, createdAt: receivedAt } });
+      const assistantMsg = await tx.aIMessage.create({ data: {
+        conversationId: conversation.id,
         role: 'assistant',
         content: assistantReply,
         structuredData: { provider: providerUsed },
-      },
+        createdAt: new Date(Math.max(Date.now(), receivedAt.getTime() + 1)),
+      } });
+      return { conversationId: conversation.id, assistantMsg };
     });
 
     return apiSuccess({

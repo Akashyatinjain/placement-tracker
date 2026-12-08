@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -83,7 +84,7 @@ export async function GET(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'settings-write' });
-    const body = settingsPatchSchema.parse(await request.json());
+    const body = settingsPatchSchema.parse(await readJson(request));
 
     if (body.name) {
       await prisma.user.update({ where: { id: ctx.user.id }, data: { name: body.name } });
@@ -132,15 +133,14 @@ export async function DELETE(request) {
       await deletePrivateObject({ storageKey: r.storageKey, storageProvider: r.storageProvider });
     }
 
-    await prisma.auditLog.create({
-      data: {
-        action: 'ACCOUNT_SELF_DELETED',
-        entityType: 'User',
-        entityId: ctx.user.id,
-      },
-    });
-
-    await prisma.user.delete({ where: { id: ctx.user.id } });
+    await prisma.$transaction([
+      prisma.auditLog.create({
+        data: { action: 'ACCOUNT_SELF_DELETED', entityType: 'User', entityId: ctx.user.id },
+      }),
+      prisma.jobOpportunity.deleteMany({ where: { createdByUserId: ctx.user.id } }),
+      prisma.codingProblem.deleteMany({ where: { userId: ctx.user.id, isCurated: false } }),
+      prisma.user.delete({ where: { id: ctx.user.id } }),
+    ]);
     return apiSuccess({ deleted: true });
   } catch (error) {
     return handleApiError(error);

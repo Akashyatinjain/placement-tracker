@@ -94,6 +94,10 @@ async function main() {
     console.log('Skipping development seed in production environment.');
     return;
   }
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(databaseUrl).hostname)) {
+    throw new Error('Demo seeding requires a local PostgreSQL database');
+  }
 
   const demoPasswordHash = await hashPassword('PlacePilot@2026!');
 

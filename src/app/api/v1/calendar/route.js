@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
@@ -29,7 +30,7 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'calendar-write' });
-    const input = calendarEventSchema.parse(await request.json());
+    const input = calendarEventSchema.parse(await readJson(request));
 
     const event = await prisma.calendarEvent.create({
       data: {

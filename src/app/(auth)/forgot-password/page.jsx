@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import { Loader2, MailCheck } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
+import { useTurnstile } from '@/components/shared/turnstile';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -13,20 +14,27 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const turnstile = useTurnstile();
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (!turnstile.ready) return;
     setLoading(true);
     try {
-      await authClient.requestPasswordReset({
+      const result = await authClient.requestPasswordReset({
         email,
         redirectTo: '/reset-password',
-      });
+      }, turnstile.requestOptions);
+      if (result.error) {
+        toast.error(result.error.message || 'Unable to process reset request');
+        return;
+      }
       setSent(true);
       toast.success('If an account exists for that email, a reset link was dispatched.');
     } catch {
       toast.error('Unable to process reset request right now');
     } finally {
+      turnstile.reset();
       setLoading(false);
     }
   }
@@ -63,7 +71,8 @@ export default function ForgotPasswordPage() {
               placeholder="you@college.edu"
             />
           </div>
-          <Button type="submit" className="w-full" disabled={loading}>
+          {turnstile.widget}
+          <Button type="submit" className="w-full" disabled={loading || !turnstile.ready}>
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             Send Reset Link
           </Button>

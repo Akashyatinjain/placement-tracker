@@ -14,14 +14,14 @@ export async function scheduleEventReminders({
   title,
   eventStartAt,
   offsets = ['1d'],
-}) {
+}, db = prisma) {
   const startMs = new Date(eventStartAt).getTime();
   if (Number.isNaN(startMs)) return [];
 
   // Cancel previous pending reminders for this event when rescheduling
   if (calendarEventId) {
-    await prisma.reminder.updateMany({
-      where: { calendarEventId, status: 'SCHEDULED' },
+    await db.reminder.updateMany({
+      where: { calendarEventId, userId, status: 'SCHEDULED' },
       data: { status: 'CANCELLED' },
     });
   }
@@ -34,9 +34,9 @@ export async function scheduleEventReminders({
     if (scheduledFor.getTime() <= Date.now()) continue;
 
     const dedupeKey = `rem:${userId}:${calendarEventId || title}:${offset}:${scheduledFor.toISOString()}`;
-    const reminder = await prisma.reminder.upsert({
+    const reminder = await db.reminder.upsert({
       where: { dedupeKey },
-      update: { status: 'SCHEDULED', title, scheduledFor },
+      update: {},
       create: {
         userId,
         calendarEventId,
@@ -48,9 +48,30 @@ export async function scheduleEventReminders({
         dedupeKey,
       },
     });
-    created.push(reminder);
+    if (reminder.status === 'CANCELLED') {
+      const data = { status: 'SCHEDULED', title: `Upcoming (${offset}): ${title}`, message: `Reminder: "${title}" is scheduled in ${offset}.` };
+      const reactivated = await db.reminder.updateMany({ where: { id: reminder.id, status: 'CANCELLED' }, data });
+      if (reactivated.count) created.push({ ...reminder, ...data });
+    } else if (reminder.status === 'SCHEDULED') {
+      created.push(reminder);
+    }
   }
   return created;
+}
+
+export async function syncSourceCalendarEvent(db, { userId, sourceEntityType, sourceEntityId, ...data }, offsets) {
+  const where = { userId, sourceEntityType, sourceEntityId };
+  if (!data.startAt) {
+    await db.calendarEvent.deleteMany({ where });
+    return;
+  }
+  const existing = await db.calendarEvent.findFirst({ where, select: { id: true } });
+  const event = existing
+    ? await db.calendarEvent.update({ where: { id: existing.id }, data })
+    : await db.calendarEvent.create({ data: { ...where, ...data } });
+  if (offsets) {
+    await scheduleEventReminders({ userId, calendarEventId: event.id, title: event.title, eventStartAt: event.startAt, offsets }, db);
+  }
 }
 
 export async function processDueReminders(now = new Date()) {
@@ -86,7 +107,7 @@ export async function processDueReminders(now = new Date()) {
 function escapeIcsText(str = '') {
   return String(str)
     .replace(/\\/g, '\\\\')
-    .replace(/\n/g, '\\n')
+    .replace(/\r\n|\r|\n/g, '\\n')
     .replace(/,/g, '\\,')
     .replace(/;/g, '\\;');
 }
@@ -119,5 +140,5 @@ export function generateIcsCalendar(events = []) {
   }
 
   lines.push('END:VCALENDAR');
-  return lines.join('\r\n');
+  return `${lines.join('\r\n')}\r\n`;
 }

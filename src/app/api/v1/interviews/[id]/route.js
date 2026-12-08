@@ -1,8 +1,13 @@
+import { readJson } from '@/lib/request-body';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
-import { assertOwnership } from '@/server/policies/access';
+import { assertOwnedReference, assertOwnership } from '@/server/policies/access';
 import { interviewSchema } from '@/server/validators/career';
+import { patchSchema } from '@/server/validators/common';
+import { syncSourceCalendarEvent } from '@/server/services/reminders';
+
+const updateInterviewSchema = patchSchema(interviewSchema);
 
 export async function PATCH(request, { params }) {
   try {
@@ -12,14 +17,26 @@ export async function PATCH(request, { params }) {
     if (!existing) throw new NotFoundError('Interview not found');
     assertOwnership(existing, ctx.user.id, 'Interview');
 
-    const input = interviewSchema.partial().parse(await request.json());
-    const updated = await prisma.interview.update({
-      where: { id },
-      data: {
-        ...input,
-        meetingLink: input.meetingLink === '' ? null : input.meetingLink,
-        scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : undefined,
-      },
+    const input = updateInterviewSchema.parse(await readJson(request));
+    const updated = await prisma.$transaction(async (tx) => {
+      await assertOwnedReference(tx.jobApplication, input.applicationId, ctx.user.id, 'Application');
+      const interview = await tx.interview.update({
+        where: { id, userId: ctx.user.id },
+        data: {
+          ...input,
+          applicationId: input.applicationId === '' ? null : input.applicationId,
+          meetingLink: input.meetingLink === '' ? null : input.meetingLink,
+          scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : undefined,
+        },
+      });
+      await syncSourceCalendarEvent(tx, {
+        userId: ctx.user.id, sourceEntityType: 'Interview', sourceEntityId: id, eventType: 'INTERVIEW',
+        title: `${interview.companyName} — ${interview.roundName}`,
+        description: interview.prepNotes || `${interview.jobRole} (${interview.interviewType})`,
+        startAt: interview.result === 'CANCELLED' ? null : interview.scheduledAt,
+        endAt: new Date(interview.scheduledAt.getTime() + interview.durationMinutes * 60_000),
+      }, ['7d', '3d', '1d', '1h']);
+      return interview;
     });
     return apiSuccess(updated);
   } catch (error) {
@@ -35,10 +52,10 @@ export async function DELETE(request, { params }) {
     if (!existing) throw new NotFoundError('Interview not found');
     assertOwnership(existing, ctx.user.id, 'Interview');
 
-    await prisma.interview.delete({ where: { id } });
-    await prisma.calendarEvent.deleteMany({
-      where: { userId: ctx.user.id, sourceEntityType: 'Interview', sourceEntityId: id },
-    });
+    await prisma.$transaction([
+      prisma.interview.delete({ where: { id, userId: ctx.user.id } }),
+      prisma.calendarEvent.deleteMany({ where: { userId: ctx.user.id, sourceEntityType: 'Interview', sourceEntityId: id } }),
+    ]);
     return apiSuccess({ deleted: true, id });
   } catch (error) {
     return handleApiError(error);

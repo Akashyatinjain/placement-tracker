@@ -1,11 +1,13 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { slugifyUsername } from '@/utils/format';
+import { assertOwnedReference } from '@/server/policies/access';
 
 const portfolioPatchSchema = z.object({
-  username: z.string().trim().min(3).max(40).optional(),
+  username: z.string().trim().max(40).transform(slugifyUsername).pipe(z.string().min(3)).optional(),
   isEnabled: z.boolean().optional(),
   headline: z.string().max(160).optional().nullable(),
   intro: z.string().max(2000).optional().nullable(),
@@ -37,33 +39,18 @@ export async function GET(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'portfolio-write' });
-    const input = portfolioPatchSchema.parse(await request.json());
-    const fallbackSlug = slugifyUsername(ctx.user.name || ctx.user.email.split('@')[0]) || `user-${ctx.user.id.slice(-6)}`;
-    const nextUsername = input.username ? slugifyUsername(input.username) : fallbackSlug;
+    const { username, ...input } = portfolioPatchSchema.parse(await readJson(request));
+    await assertOwnedReference(prisma.resume, input.publicResumeId, ctx.user.id, 'Resume');
+    const fallbackSlug = (slugifyUsername(ctx.user.name).slice(0, 28) || 'user') + `-${ctx.user.id.slice(-8)}`;
+    const data = { ...input, publicResumeId: input.publicResumeId === '' ? null : input.publicResumeId };
 
     const updated = await prisma.publicProfile.upsert({
       where: { userId: ctx.user.id },
-      update: {
-        ...(input.username ? { username: nextUsername } : {}),
-        ...(typeof input.isEnabled === 'boolean' ? { isEnabled: input.isEnabled } : {}),
-        ...(input.headline !== undefined ? { headline: input.headline } : {}),
-        ...(input.intro !== undefined ? { intro: input.intro } : {}),
-        ...(typeof input.showEducation === 'boolean' ? { showEducation: input.showEducation } : {}),
-        ...(typeof input.showSkills === 'boolean' ? { showSkills: input.showSkills } : {}),
-        ...(typeof input.showProjects === 'boolean' ? { showProjects: input.showProjects } : {}),
-        ...(typeof input.showGithub === 'boolean' ? { showGithub: input.showGithub } : {}),
-        ...(typeof input.showCodingStats === 'boolean' ? { showCodingStats: input.showCodingStats } : {}),
-        ...(typeof input.showCertifications === 'boolean' ? { showCertifications: input.showCertifications } : {}),
-        ...(typeof input.showLinkedin === 'boolean' ? { showLinkedin: input.showLinkedin } : {}),
-        ...(typeof input.showPublicResume === 'boolean' ? { showPublicResume: input.showPublicResume } : {}),
-        ...(input.publicResumeId !== undefined ? { publicResumeId: input.publicResumeId || null } : {}),
-      },
+      update: { ...data, username },
       create: {
         userId: ctx.user.id,
-        username: nextUsername,
-        isEnabled: Boolean(input.isEnabled),
-        headline: input.headline || null,
-        intro: input.intro || null,
+        username: username || fallbackSlug,
+        ...data,
       },
     });
     return apiSuccess(updated);

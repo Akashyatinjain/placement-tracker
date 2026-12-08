@@ -5,6 +5,11 @@ import { cacheGet, cacheSet, cacheDel } from '@/lib/redis';
 import { AppError } from '@/lib/errors';
 import { INTEGRATION_STATES } from '@/constants';
 
+const integrationResultFields = {
+  id: true, provider: true, status: true, externalUsername: true, profileUrl: true,
+  lastSyncedAt: true, lastError: true, cachedSnapshot: true, privateAccessOptIn: true,
+};
+
 export const INTEGRATION_REGISTRY = [
   {
     provider: 'github',
@@ -242,6 +247,7 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
       const snapshot = await fetchGitHubPublicProfile(username, token);
       const updated = await prisma.connectedIntegration.update({
         where: { userId_provider: { userId, provider: 'github' } },
+        select: integrationResultFields,
         data: {
           status: token ? INTEGRATION_STATES.CONNECTED : INTEGRATION_STATES.MANUAL_PROFILE,
           externalUsername: snapshot.username,
@@ -285,7 +291,7 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
   if (provider === 'linkedin') {
     const profileUrl = payload.profileUrl?.trim();
     const externalUsername = payload.username?.trim() || null;
-    if (!profileUrl || !/^https:\/\/(www\.)?linkedin\.com\/in\/[a-zA-Z0-9_-]+\/?/.test(profileUrl)) {
+    if (!profileUrl || !/^https:\/\/(www\.)?linkedin\.com\/in\/[a-zA-Z0-9_-]+\/?(?:[?#][^\s]*)?$/.test(profileUrl)) {
       throw new AppError('Provide a valid https://linkedin.com/in/<username> profile URL', 400, 'INVALID_LINKEDIN_URL');
     }
     const existing = await prisma.connectedIntegration.findUnique({
@@ -294,6 +300,7 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
     const status = existing?.encryptedAccessToken ? INTEGRATION_STATES.CONNECTED : INTEGRATION_STATES.MANUAL_PROFILE;
     return prisma.connectedIntegration.upsert({
       where: { userId_provider: { userId, provider: 'linkedin' } },
+      select: integrationResultFields,
       update: {
         profileUrl,
         externalUsername,
@@ -321,9 +328,17 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
     );
   }
 
+  const existing = await prisma.connectedIntegration.findUnique({
+    where: { userId_provider: { userId, provider } },
+    select: { encryptedAccessToken: true, tokenExpiresAt: true },
+  });
+  if (!payload.accessToken && (!existing?.encryptedAccessToken || (existing.tokenExpiresAt && existing.tokenExpiresAt <= new Date()))) {
+    throw new AppError('This integration requires a valid provider access token', 400, 'OAUTH_REQUIRED');
+  }
   const encryptedAccessToken = payload.accessToken ? encryptSecret(payload.accessToken) : undefined;
   return prisma.connectedIntegration.upsert({
     where: { userId_provider: { userId, provider } },
+    select: integrationResultFields,
     update: {
       status: INTEGRATION_STATES.CONNECTED,
       ...(encryptedAccessToken ? { encryptedAccessToken } : {}),

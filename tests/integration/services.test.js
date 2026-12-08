@@ -5,6 +5,7 @@ import {
   createApplication,
   changeApplicationStatus,
   getApplicationDetail,
+  updateApplication,
   deleteApplication,
 } from '@/server/services/applications';
 import { computeAnalyticsOverview } from '@/server/services/analytics';
@@ -47,6 +48,12 @@ describe('Database & Service Integration Tests (placepilot_test)', () => {
     });
     expect(moved.status).toBe('TECHNICAL_INTERVIEW');
 
+    const deadline = new Date(Date.now() + 48 * 3600_000).toISOString();
+    await updateApplication(userAId, app.id, { deadline });
+    const linkedEvent = { userId: userAId, sourceEntityType: 'JobApplication', sourceEntityId: app.id };
+    const event = await prisma.calendarEvent.findFirst({ where: linkedEvent });
+    expect(event.startAt.toISOString()).toBe(deadline);
+
     const detail = await getApplicationDetail(userAId, app.id);
     expect(detail.statusHistory.length).toBe(2);
 
@@ -58,6 +65,7 @@ describe('Database & Service Integration Tests (placepilot_test)', () => {
     expect(analytics.kpis.appToInterviewRate).toBe(100);
 
     await deleteApplication(userAId, app.id);
+    expect(await prisma.calendarEvent.findFirst({ where: linkedEvent })).toBeNull();
   });
 
   it('delivers reminders idempotently without duplicate notifications', async () => {

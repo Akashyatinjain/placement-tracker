@@ -1,5 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { sendTransactionalEmail } from '@/lib/email';
+import { getEnv } from '@/config/env';
+import { escapeHtml, sanitizeRedirectPath } from '@/utils/sanitize';
 
 export async function dispatchNotification({
   userId,
@@ -10,6 +12,7 @@ export async function dispatchNotification({
   dedupeKey = null,
 }) {
   if (!userId || !category) return null;
+  const path = sanitizeRedirectPath(linkUrl, null);
 
   if (dedupeKey) {
     const existing = await prisma.notification.findUnique({ where: { dedupeKey } });
@@ -31,10 +34,14 @@ export async function dispatchNotification({
         category,
         title,
         body,
-        linkUrl,
+        linkUrl: path,
         dedupeKey,
       },
+    }).catch(async (error) => {
+      if (dedupeKey && error.code === 'P2002') return null;
+      throw error;
     });
+    if (!notification) return prisma.notification.findUnique({ where: { dedupeKey } });
   }
 
   if (emailEnabled) {
@@ -43,11 +50,12 @@ export async function dispatchNotification({
       select: { email: true, name: true },
     });
     if (user?.email) {
+      const url = path ? new URL(path, getEnv().BETTER_AUTH_URL).href : null;
       await sendTransactionalEmail({
         to: user.email,
         subject: `[PlacePilot AI] ${title}`,
-        text: `${body}${linkUrl ? `\n\nView details: ${linkUrl}` : ''}`,
-        html: `<p>Hello ${user.name || 'there'},</p><p><strong>${title}</strong></p><p>${body}</p>${linkUrl ? `<p><a href="${linkUrl}">Open in PlacePilot AI</a></p>` : ''}`,
+        text: `${body}${url ? `\n\nView details: ${url}` : ''}`,
+        html: `<p>Hello ${escapeHtml(user.name || 'there')},</p><p><strong>${escapeHtml(title)}</strong></p><p>${escapeHtml(body)}</p>${url ? `<p><a href="${escapeHtml(url)}">Open in PlacePilot AI</a></p>` : ''}`,
       }).catch(() => {});
     }
   }

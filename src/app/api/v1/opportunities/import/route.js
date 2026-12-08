@@ -1,3 +1,4 @@
+import { readJson } from '@/lib/request-body';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, AppError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
@@ -8,7 +9,7 @@ import { hashSha256 } from '@/lib/encryption';
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'opps-import' });
-    const input = opportunityImportSchema.parse(await request.json());
+    const input = opportunityImportSchema.parse(await readJson(request));
 
     let verifiedUrl = null;
     if (input.sourceUrl) {
@@ -22,14 +23,17 @@ export async function POST(request) {
     const dedupeBasis = verifiedUrl
       ? verifiedUrl.toLowerCase()
       : `${input.companyName.toLowerCase()}|${input.title.toLowerCase()}|${(input.location || '').toLowerCase()}`;
-    const dedupeKey = `opp-${hashSha256(dedupeBasis).slice(0, 24)}`;
+    const dedupeKey = `opp-${hashSha256(`${ctx.user.id}:${dedupeBasis}`)}`;
 
-    const existing = await prisma.jobOpportunity.findUnique({ where: { dedupeKey } });
+    const existing = await prisma.jobOpportunity.findFirst({ where: {
+      createdByUserId: ctx.user.id,
+      OR: [{ dedupeKey }, { dedupeKey: `opp-${hashSha256(dedupeBasis).slice(0, 24)}` }],
+    } });
     if (existing) {
       return apiSuccess({
         opportunity: existing,
         duplicateDetected: true,
-        message: `Matched existing verified listing from ${existing.source}.`,
+        message: 'Already in your opportunities.',
       });
     }
 
@@ -51,10 +55,16 @@ export async function POST(request) {
         salaryCurrency: input.salaryCurrency,
         requiredSkills: input.requiredSkills,
         deadline: input.deadline ? new Date(input.deadline) : null,
-        lastVerifiedAt: new Date(),
         createdByUserId: ctx.user.id,
       },
+    }).catch((error) => {
+      if (error.code === 'P2002') return null;
+      throw error;
     });
+    if (!created) {
+      const opportunity = await prisma.jobOpportunity.findUniqueOrThrow({ where: { dedupeKey, createdByUserId: ctx.user.id } });
+      return apiSuccess({ opportunity, duplicateDetected: true, message: 'Already in your opportunities.' });
+    }
 
     return apiSuccess({ opportunity: created, duplicateDetected: false }, undefined, 201);
   } catch (error) {

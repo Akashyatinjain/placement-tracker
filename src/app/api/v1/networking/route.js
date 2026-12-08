@@ -1,9 +1,13 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError, NotFoundError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { assertOwnership } from '@/server/policies/access';
 import { recruiterContactSchema } from '@/server/validators/career';
+import { patchSchema } from '@/server/validators/common';
+
+const updateContactSchema = patchSchema(recruiterContactSchema).extend({ id: z.string().min(1) });
 
 const draftSchema = z.object({
   action: z.literal('GENERATE_OUTREACH'),
@@ -37,9 +41,9 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'networking-write' });
-    const raw = await request.json();
+    const raw = await readJson(request);
 
-    if (raw.action === 'GENERATE_OUTREACH') {
+    if (raw?.action === 'GENERATE_OUTREACH') {
       const input = draftSchema.parse(raw);
       const profile = await prisma.studentProfile.findUnique({ where: { userId: ctx.user.id } });
       const skills = await prisma.userSkill.findMany({ where: { userId: ctx.user.id }, take: 4 });
@@ -87,14 +91,11 @@ export async function POST(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'networking-patch' });
-    const body = await request.json();
-    if (!body?.id) throw new NotFoundError('Contact id is required');
-    const existing = await prisma.recruiterContact.findUnique({ where: { id: body.id } });
+    const { id, ...input } = updateContactSchema.parse(await readJson(request));
+    const existing = await prisma.recruiterContact.findUnique({ where: { id } });
     if (!existing) throw new NotFoundError('Contact not found');
     assertOwnership(existing, ctx.user.id, 'Recruiter contact');
 
-    const { id, ...rest } = body;
-    const input = recruiterContactSchema.partial().parse(rest);
     const updated = await prisma.recruiterContact.update({
       where: { id },
       data: {

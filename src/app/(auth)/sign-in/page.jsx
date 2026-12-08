@@ -9,6 +9,8 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import { KeyRound, Loader2, Mail, Sparkles } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
+import { sanitizeRedirectPath } from '@/utils/sanitize';
+import { useTurnstile } from '@/components/shared/turnstile';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -27,9 +29,10 @@ const magicSchema = z.object({
 function SignInInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextUrl = searchParams.get('next') || '/dashboard';
+  const nextUrl = sanitizeRedirectPath(searchParams.get('next'));
   const [loadingProvider, setLoadingProvider] = useState(null);
   const [magicSent, setMagicSent] = useState(false);
+  const turnstile = useTurnstile();
 
   const form = useForm({
     resolver: zodResolver(passwordLoginSchema),
@@ -42,13 +45,14 @@ function SignInInner() {
   });
 
   async function onPasswordSubmit(values) {
+    if (!turnstile.ready) return;
     setLoadingProvider('password');
     try {
       const res = await authClient.signIn.email({
         email: values.email,
         password: values.password,
         rememberMe: values.rememberMe,
-      });
+      }, turnstile.requestOptions);
 
       if (res?.error) {
         toast.error(res.error.message || 'Invalid credentials');
@@ -56,27 +60,29 @@ function SignInInner() {
       }
 
       if (res?.data?.twoFactorRedirect) {
-        router.push('/two-factor');
+        router.push(`/two-factor?next=${encodeURIComponent(nextUrl)}`);
         return;
       }
 
       toast.success('Welcome back to PlacePilot AI');
-      router.push(nextUrl.startsWith('/') ? nextUrl : '/dashboard');
+      router.push(nextUrl);
       router.refresh();
     } catch {
       toast.error('Unable to sign in right now. Please try again.');
     } finally {
+      turnstile.reset();
       setLoadingProvider(null);
     }
   }
 
   async function onMagicSubmit(values) {
+    if (!turnstile.ready) return;
     setLoadingProvider('magic');
     try {
       const res = await authClient.signIn.magicLink({
         email: values.email,
-        callbackURL: nextUrl.startsWith('/') ? nextUrl : '/dashboard',
-      });
+        callbackURL: nextUrl,
+      }, turnstile.requestOptions);
       if (res?.error) {
         toast.error(res.error.message || 'Could not send magic link');
         return;
@@ -86,6 +92,7 @@ function SignInInner() {
     } catch {
       toast.error('Failed to dispatch magic link');
     } finally {
+      turnstile.reset();
       setLoadingProvider(null);
     }
   }
@@ -99,7 +106,7 @@ function SignInInner() {
         return;
       }
       toast.success('Signed in with passkey');
-      router.push('/dashboard');
+      router.push(nextUrl);
       router.refresh();
     } catch {
       toast.error('Passkey sign-in was cancelled or unavailable');
@@ -113,7 +120,7 @@ function SignInInner() {
     try {
       const res = await authClient.signIn.social({
         provider,
-        callbackURL: '/dashboard',
+        callbackURL: nextUrl,
       });
       if (res?.error) {
         toast.error(`${provider} login is not configured in this environment.`);
@@ -139,6 +146,7 @@ function SignInInner() {
         </p>
       </div>
 
+      {turnstile.widget}
       <Tabs defaultValue="password">
         <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="password">Password</TabsTrigger>
@@ -173,7 +181,7 @@ function SignInInner() {
               Keep me signed in on this device
             </label>
 
-            <Button type="submit" className="w-full" disabled={loadingProvider !== null}>
+            <Button type="submit" className="w-full" disabled={loadingProvider !== null || !turnstile.ready}>
               {loadingProvider === 'password' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Sign in with Email
             </Button>
@@ -194,7 +202,7 @@ function SignInInner() {
                   <p className="text-xs text-rose-600">{magicForm.formState.errors.email.message}</p>
                 ) : null}
               </div>
-              <Button type="submit" className="w-full" disabled={loadingProvider !== null}>
+              <Button type="submit" className="w-full" disabled={loadingProvider !== null || !turnstile.ready}>
                 {loadingProvider === 'magic' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
                 Send Magic Link
               </Button>

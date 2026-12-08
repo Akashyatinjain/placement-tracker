@@ -1,4 +1,6 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
+import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { createApplication } from '@/server/services/applications';
@@ -11,12 +13,12 @@ const importSchema = z.object({
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'apps-import' });
-    const { rows } = importSchema.parse(await request.json());
-    const created = [];
-    for (const row of rows) {
-      const app = await createApplication(ctx.user.id, row);
-      created.push(app);
-    }
+    const { rows } = importSchema.parse(await readJson(request, { maxBytes: 4 * 1024 * 1024 }));
+    const created = await prisma.$transaction(async (tx) => {
+      const items = [];
+      for (const row of rows) items.push(await createApplication(ctx.user.id, row, tx));
+      return items;
+    }, { timeout: 30_000 });
     return apiSuccess({ importedCount: created.length, items: created }, undefined, 201);
   } catch (error) {
     return handleApiError(error);

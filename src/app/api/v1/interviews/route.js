@@ -1,9 +1,11 @@
+import { readJson } from '@/lib/request-body';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { apiSuccess, handleApiError } from '@/lib/errors';
 import { requireApiSession } from '@/server/services/api-context';
 import { interviewSchema } from '@/server/validators/career';
-import { scheduleEventReminders } from '@/server/services/reminders';
+import { syncSourceCalendarEvent } from '@/server/services/reminders';
+import { assertOwnedReference } from '@/server/policies/access';
 import { INTERVIEW_QUESTION_CATEGORIES } from '@/constants';
 
 const answerPatchSchema = z.object({
@@ -24,7 +26,7 @@ export async function GET(request) {
         where: { userId: ctx.user.id },
         orderBy: { scheduledAt: 'asc' },
         include: {
-          application: { select: { id: true, companyName: true, jobTitle: true } },
+          application: { select: { id: true, companyName: true, jobTitle: true, userId: true } },
           rounds: { orderBy: { roundOrder: 'asc' } },
         },
       }),
@@ -47,7 +49,13 @@ export async function GET(request) {
     }));
 
     return apiSuccess({
-      interviews,
+      interviews: interviews.map(({ application, ...interview }) => ({
+        ...interview,
+        applicationId: application?.userId === ctx.user.id ? application.id : null,
+        application: application?.userId === ctx.user.id
+          ? { id: application.id, companyName: application.companyName, jobTitle: application.jobTitle }
+          : null,
+      })),
       questionBank,
       categories: INTERVIEW_QUESTION_CATEGORIES,
       mockInterviews,
@@ -60,9 +68,10 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'interviews-write' });
-    const input = interviewSchema.parse(await request.json());
+    const input = interviewSchema.parse(await readJson(request));
 
     const created = await prisma.$transaction(async (tx) => {
+      await assertOwnedReference(tx.jobApplication, input.applicationId, ctx.user.id, 'Application');
       const interview = await tx.interview.create({
         data: {
           userId: ctx.user.id,
@@ -83,8 +92,8 @@ export async function POST(request) {
         },
       });
 
-      const calEvent = await tx.calendarEvent.create({
-        data: {
+      if (interview.result !== 'CANCELLED') {
+        await syncSourceCalendarEvent(tx, {
           userId: ctx.user.id,
           title: `${input.companyName} — ${input.roundName}`,
           description: input.prepNotes || `${input.jobRole} (${input.interviewType})`,
@@ -93,21 +102,12 @@ export async function POST(request) {
           endAt: new Date(new Date(input.scheduledAt).getTime() + input.durationMinutes * 60000),
           sourceEntityType: 'Interview',
           sourceEntityId: interview.id,
-        },
-      });
-
-      return { interview, calEvent };
+        }, ['7d', '3d', '1d', '1h']);
+      }
+      return interview;
     });
 
-    await scheduleEventReminders({
-      userId: ctx.user.id,
-      calendarEventId: created.calEvent.id,
-      title: created.calEvent.title,
-      eventStartAt: created.calEvent.startAt,
-      offsets: ['1d', '1h'],
-    });
-
-    return apiSuccess(created.interview, undefined, 201);
+    return apiSuccess(created, undefined, 201);
   } catch (error) {
     return handleApiError(error);
   }
@@ -116,7 +116,7 @@ export async function POST(request) {
 export async function PATCH(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'interview-answer' });
-    const body = answerPatchSchema.parse(await request.json());
+    const body = answerPatchSchema.parse(await readJson(request));
     const saved = await prisma.interviewAnswer.upsert({
       where: { userId_questionId: { userId: ctx.user.id, questionId: body.questionId } },
       update: {
