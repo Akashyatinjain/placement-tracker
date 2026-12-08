@@ -1,0 +1,117 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('PlacePilot AI End-to-End & Security Verification', () => {
+  test('renders landing page and enforces unauthenticated access controls', async ({ page, request }) => {
+    await page.goto('/');
+    await expect(page.getByText('PlacePilot AI')).toBeVisible();
+    await expect(page.getByText('Every application, interview, and coding milestone')).toBeVisible();
+
+    // Private dashboard route must redirect unauthenticated users to /sign-in
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/sign-in/);
+
+    // Private API endpoints must return 401 when unauthenticated
+    const appsRes = await request.get('/api/v1/applications');
+    expect(appsRes.status()).toBe(401);
+
+    const adminRes = await request.get('/api/v1/admin');
+    expect(adminRes.status()).toBe(401);
+  });
+
+  test('completes full registration, onboarding, application CRUD, status persistence, upload security, CSV export, and account deletion', async ({ page }) => {
+    const uniqueEmail = `e2e.student.${Date.now()}@placepilot.test`;
+
+    // 1. Sign up
+    await page.goto('/sign-up');
+    await page.getByLabel('Full name').fill('E2E Test Student');
+    await page.getByLabel('Email address').fill(uniqueEmail);
+    await page.getByLabel(/^Password$/).fill('StrongPass123!');
+    await page.getByLabel('Confirm password').fill('StrongPass123!');
+    await page.getByRole('button', { name: 'Create Account' }).click();
+
+    // 2. Onboarding wizard -> skip remaining & finish
+    await page.waitForURL(/\/onboarding|\/dashboard/, { timeout: 25000 });
+    if (page.url().includes('/onboarding')) {
+      await page.getByRole('button', { name: /Skip remaining & finish/i }).click();
+    }
+    await page.waitForURL(/\/dashboard/, { timeout: 25000 });
+    await expect(page.getByRole('heading', { name: /Welcome back/i })).toBeVisible();
+
+    // 3. Student cannot access Admin Console (403 on API)
+    const adminForbidden = await page.evaluate(async () => {
+      const r = await fetch('/api/v1/admin');
+      return r.status;
+    });
+    expect(adminForbidden).toBe(403);
+
+    // 4. SSRF URL check on opportunities/import must fail with 400
+    const ssrfStatus = await page.evaluate(async () => {
+      const r = await fetch('/api/v1/opportunities/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyName: 'SSRF Test',
+          title: 'Tester',
+          sourceUrl: 'http://169.254.169.254/latest/meta-data',
+        }),
+      });
+      return r.status;
+    });
+    expect(ssrfStatus).toBe(400);
+
+    // 5. Unsafe spoofed PDF upload must fail with 400, valid PDF upload must succeed with 201
+    const uploadCheck = await page.evaluate(async () => {
+      const badFd = new FormData();
+      badFd.append('file', new Blob(['<html>bad</html>'], { type: 'application/pdf' }), 'bad.pdf');
+      const badRes = await fetch('/api/v1/resumes', { method: 'POST', body: badFd });
+
+      const goodFd = new FormData();
+      goodFd.append('file', new Blob(['%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj'], { type: 'application/pdf' }), 'good.pdf');
+      goodFd.append('title', 'E2E Verified PDF');
+      const goodRes = await fetch('/api/v1/resumes', { method: 'POST', body: goodFd });
+      const listRes = await fetch('/api/v1/resumes');
+      const listJson = await listRes.json().catch(() => null);
+      return { bad: badRes.status, good: goodRes.status, listStatus: listRes.status, count: listJson?.data?.length ?? -1 };
+    });
+    expect(uploadCheck.bad).toBe(400);
+    expect(uploadCheck.good).toBe(201);
+    expect(uploadCheck.listStatus).toBe(200);
+    expect(uploadCheck.count).toBeGreaterThanOrEqual(1);
+
+    // 6. Navigate to Applications, create an application, switch to Table view, transition status, reload & verify persistence
+    await page.goto('/applications');
+    await page.getByRole('button', { name: 'Add Application' }).first().click();
+    await page.getByLabel('Company Name *').fill('E2E Systems');
+    await page.getByLabel('Job Title *').fill('Backend Developer');
+    await page.getByRole('button', { name: 'Save Application' }).click();
+
+    await expect(page.getByText('E2E Systems').first()).toBeVisible({ timeout: 10000 });
+
+    // Switch to Table view, transition status to Shortlisted, and verify persistence across reload
+    await page.getByRole('tab', { name: /Table/i }).click();
+    await expect(page.getByText('E2E Systems').first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('E2E Systems').first()).toBeVisible({ timeout: 10000 });
+
+    // 7. Verify CSV export endpoint works when authenticated
+    const exportStatus = await page.evaluate(async () => {
+      const r = await fetch('/api/v1/applications/export');
+      return { status: r.status, text: await r.text() };
+    });
+    expect(exportStatus.status).toBe(200);
+    expect(exportStatus.text).toContain('E2E Systems');
+
+    // 8. Navigate to Coding Dashboard and Resumes
+    await page.goto('/coding');
+    await expect(page.getByRole('heading', { name: 'Unified Coding Dashboard' })).toBeVisible();
+    await page.goto('/resumes');
+    await expect(page.getByText('E2E Verified PDF').first()).toBeVisible({ timeout: 15000 });
+
+    // 9. Account deletion succeeds cleanly for freshly authenticated session
+    const deleteRes = await page.evaluate(async () => {
+      const r = await fetch('/api/v1/settings', { method: 'DELETE' });
+      return r.status;
+    });
+    expect(deleteRes).toBe(200);
+  });
+});

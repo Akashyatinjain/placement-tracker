@@ -1,0 +1,139 @@
+import { z } from 'zod';
+import { prisma } from '@/lib/prisma';
+import { apiSuccess, handleApiError } from '@/lib/errors';
+import { requireApiSession } from '@/server/services/api-context';
+import { interviewSchema } from '@/server/validators/career';
+import { scheduleEventReminders } from '@/server/services/reminders';
+import { INTERVIEW_QUESTION_CATEGORIES } from '@/constants';
+
+const answerPatchSchema = z.object({
+  questionId: z.string().min(1),
+  answerText: z.string().max(10000).default(''),
+  isBookmarked: z.boolean().optional(),
+  confidence: z.coerce.number().int().min(1).max(5).optional(),
+});
+
+export async function GET(request) {
+  try {
+    const ctx = await requireApiSession(request, { ratePrefix: 'interviews-read' });
+    const url = new URL(request.url);
+    const category = url.searchParams.get('category') || '';
+
+    const [interviews, questions, myAnswers, mockInterviews] = await Promise.all([
+      prisma.interview.findMany({
+        where: { userId: ctx.user.id },
+        orderBy: { scheduledAt: 'asc' },
+        include: {
+          application: { select: { id: true, companyName: true, jobTitle: true } },
+          rounds: { orderBy: { roundOrder: 'asc' } },
+        },
+      }),
+      prisma.interviewQuestion.findMany({
+        where: category ? { category } : {},
+        orderBy: [{ category: 'asc' }, { difficulty: 'asc' }],
+      }),
+      prisma.interviewAnswer.findMany({ where: { userId: ctx.user.id } }),
+      prisma.mockInterview.findMany({
+        where: { userId: ctx.user.id },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      }),
+    ]);
+
+    const answerMap = new Map(myAnswers.map((a) => [a.questionId, a]));
+    const questionBank = questions.map((q) => ({
+      ...q,
+      userAnswer: answerMap.get(q.id) || null,
+    }));
+
+    return apiSuccess({
+      interviews,
+      questionBank,
+      categories: INTERVIEW_QUESTION_CATEGORIES,
+      mockInterviews,
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function POST(request) {
+  try {
+    const ctx = await requireApiSession(request, { ratePrefix: 'interviews-write' });
+    const input = interviewSchema.parse(await request.json());
+
+    const created = await prisma.$transaction(async (tx) => {
+      const interview = await tx.interview.create({
+        data: {
+          userId: ctx.user.id,
+          applicationId: input.applicationId || null,
+          companyName: input.companyName,
+          jobRole: input.jobRole,
+          roundName: input.roundName,
+          interviewType: input.interviewType,
+          scheduledAt: new Date(input.scheduledAt),
+          timezone: input.timezone,
+          durationMinutes: input.durationMinutes,
+          meetingLink: input.meetingLink || null,
+          interviewerInfo: input.interviewerInfo || null,
+          prepNotes: input.prepNotes || null,
+          feedback: input.feedback || null,
+          result: input.result,
+          nextAction: input.nextAction || null,
+        },
+      });
+
+      const calEvent = await tx.calendarEvent.create({
+        data: {
+          userId: ctx.user.id,
+          title: `${input.companyName} — ${input.roundName}`,
+          description: input.prepNotes || `${input.jobRole} (${input.interviewType})`,
+          eventType: 'INTERVIEW',
+          startAt: new Date(input.scheduledAt),
+          endAt: new Date(new Date(input.scheduledAt).getTime() + input.durationMinutes * 60000),
+          sourceEntityType: 'Interview',
+          sourceEntityId: interview.id,
+        },
+      });
+
+      return { interview, calEvent };
+    });
+
+    await scheduleEventReminders({
+      userId: ctx.user.id,
+      calendarEventId: created.calEvent.id,
+      title: created.calEvent.title,
+      eventStartAt: created.calEvent.startAt,
+      offsets: ['1d', '1h'],
+    });
+
+    return apiSuccess(created.interview, undefined, 201);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function PATCH(request) {
+  try {
+    const ctx = await requireApiSession(request, { ratePrefix: 'interview-answer' });
+    const body = answerPatchSchema.parse(await request.json());
+    const saved = await prisma.interviewAnswer.upsert({
+      where: { userId_questionId: { userId: ctx.user.id, questionId: body.questionId } },
+      update: {
+        answerText: body.answerText,
+        ...(typeof body.isBookmarked === 'boolean' ? { isBookmarked: body.isBookmarked } : {}),
+        ...(body.confidence ? { confidence: body.confidence } : {}),
+      },
+      create: {
+        userId: ctx.user.id,
+        questionId: body.questionId,
+        answerText: body.answerText,
+        isBookmarked: Boolean(body.isBookmarked),
+        confidence: body.confidence ?? null,
+      },
+    });
+    return apiSuccess(saved);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

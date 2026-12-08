@@ -1,0 +1,45 @@
+import { apiSuccess, handleApiError } from '@/lib/errors';
+import { requireApiSession } from '@/server/services/api-context';
+import {
+  listApplications,
+  createApplication,
+  bulkUpdateApplications,
+} from '@/server/services/applications';
+import {
+  createApplicationSchema,
+  bulkApplicationActionSchema,
+} from '@/server/validators/applications';
+
+export async function GET(request) {
+  try {
+    const ctx = await requireApiSession(request, { ratePrefix: 'apps-read' });
+    const url = new URL(request.url);
+    const query = Object.fromEntries(url.searchParams.entries());
+    const result = await listApplications(ctx.user.id, query);
+    return apiSuccess(result.items, result.pagination);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function POST(request) {
+  try {
+    const ctx = await requireApiSession(request, { ratePrefix: 'apps-write' });
+    const input = createApplicationSchema.parse(await request.json());
+    const app = await createApplication(ctx.user.id, input);
+    return apiSuccess(app, undefined, 201);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function PATCH(request) {
+  try {
+    const ctx = await requireApiSession(request, { ratePrefix: 'apps-bulk' });
+    const input = bulkApplicationActionSchema.parse(await request.json());
+    const result = await bulkUpdateApplications(ctx.user.id, input);
+    return apiSuccess(result);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
