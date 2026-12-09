@@ -1,11 +1,13 @@
-import { headers } from 'next/headers';
-import { redirect } from 'next/navigation';
 import { auth } from '@placepilot/backend/lib/auth';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { DEFAULT_CURRENCY, DEFAULT_LOCALE, DEFAULT_TIMEZONE } from '@placepilot/backend/constants';
 
 export async function getSessionContext(requestHeaders = null) {
-  const hdrs = requestHeaders || (await headers());
+  let hdrs = requestHeaders;
+  if (!hdrs) {
+    const { headers } = await import('next/headers.js');
+    hdrs = await headers();
+  }
   const sessionData = await auth.api.getSession({ headers: hdrs }).catch(() => null);
   if (!sessionData?.user || !sessionData?.session) {
     return null;
@@ -85,6 +87,7 @@ export async function getSessionContext(requestHeaders = null) {
 }
 
 export async function requirePageSession({ allowedRoles = null, allowIncompleteOnboarding = true } = {}) {
+  const { redirect } = await import('next/navigation.js');
   const ctx = await getSessionContext();
   if (!ctx) {
     redirect('/sign-in');

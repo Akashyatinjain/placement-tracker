@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { ForbiddenError, handleApiError } from '@placepilot/backend/lib/errors';
 import { requireApiSession } from '@placepilot/backend/server/services/api-context';
@@ -61,7 +60,7 @@ export async function GET(request) {
     }
 
     const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
-    return new NextResponse(csv, {
+    return new Response(csv, {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',

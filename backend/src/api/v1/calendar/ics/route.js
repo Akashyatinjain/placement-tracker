@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { handleApiError } from '@placepilot/backend/lib/errors';
 import { requireApiSession } from '@placepilot/backend/server/services/api-context';
@@ -12,7 +11,7 @@ export async function GET(request) {
       orderBy: { startAt: 'asc' },
     });
     const ics = generateIcsCalendar(events);
-    return new NextResponse(ics, {
+    return new Response(ics, {
       status: 200,
       headers: {
         'Content-Type': 'text/calendar; charset=utf-8',

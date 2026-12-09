@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server';
-
 const OPENAPI_SPEC = {
   openapi: '3.1.0',
   info: {
@@ -131,5 +129,5 @@ const OPENAPI_SPEC = {
 };
 
 export function GET() {
-  return NextResponse.json(OPENAPI_SPEC);
+  return Response.json(OPENAPI_SPEC);
 }

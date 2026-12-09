@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server';
 import { requireApiSession } from '@placepilot/backend/server/services/api-context';
 import { readLocalPrivateObject } from '@placepilot/backend/lib/storage';
 import { handleApiError, ForbiddenError } from '@placepilot/backend/lib/errors';
@@ -18,7 +17,7 @@ export async function GET(request) {
 
     const buffer = await readLocalPrivateObject({ storageKey: key, exp, sig });
     const isPdf = key.toLowerCase().endsWith('.pdf');
-    return new NextResponse(buffer, {
+    return new Response(buffer, {
       status: 200,
       headers: {
         'Content-Type': isPdf

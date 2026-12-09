@@ -1,6 +1,5 @@
 import { readJson } from '@placepilot/backend/lib/request-body';
 import { z } from 'zod';
-import { NextResponse } from 'next/server';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { apiSuccess, handleApiError } from '@placepilot/backend/lib/errors';
 import { requireApiSession } from '@placepilot/backend/server/services/api-context';
@@ -61,7 +60,7 @@ export async function GET(request) {
         tasks,
       };
 
-      return new NextResponse(JSON.stringify(exportBundle, null, 2), {
+      return new Response(JSON.stringify(exportBundle, null, 2), {
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',

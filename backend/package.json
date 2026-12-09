@@ -20,6 +20,8 @@
     "schema": "prisma/schema.prisma"
   },
   "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
     "db:generate": "node scripts/run-with-env.mjs prisma generate",
     "db:migrate": "node scripts/run-with-env.mjs prisma migrate dev",
     "db:migrate:deploy": "node scripts/run-with-env.mjs prisma migrate deploy",

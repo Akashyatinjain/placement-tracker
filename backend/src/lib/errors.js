@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
 
 export class AppError extends Error {
@@ -54,7 +53,7 @@ export class RateLimitError extends AppError {
 }
 
 export function apiSuccess(data, meta = undefined, status = 200) {
-  return NextResponse.json(
+  return Response.json(
     meta ? { success: true, data, meta } : { success: true, data },
     { status, headers: { 'Cache-Control': 'no-store' } }
   );
@@ -65,7 +64,7 @@ export function handleApiError(error) {
     const headers = error.details?.retryAfter
       ? { 'Retry-After': String(error.details.retryAfter) }
       : undefined;
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         error: {
@@ -79,7 +78,7 @@ export function handleApiError(error) {
   }
 
   if (error instanceof ZodError) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         error: {
@@ -97,7 +96,7 @@ export function handleApiError(error) {
 
   // Prisma known constraint errors without leaking database schema details
   if (error && typeof error === 'object' && error.code === 'P2002') {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         error: {
@@ -110,7 +109,7 @@ export function handleApiError(error) {
   }
 
   if (error && typeof error === 'object' && error.code === 'P2025') {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         error: {
@@ -134,7 +133,7 @@ export function handleApiError(error) {
     console.error('[API_ERROR]', error);
   }
 
-  return NextResponse.json(
+  return Response.json(
     {
       success: false,
       error: {

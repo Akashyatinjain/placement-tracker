@@ -1,5 +1,4 @@
 import { toNextJsHandler } from 'better-auth/next-js';
-import { NextResponse } from 'next/server';
 import { auth } from '@placepilot/backend/lib/auth';
 import { getEnv, getProviderCapabilities } from '@placepilot/backend/config/env';
 import { getSessionContext } from '@placepilot/backend/lib/session';
@@ -76,7 +75,7 @@ export async function POST(request) {
   }
   const passedBotCheck = await verifyTurnstileIfEnabled(request);
   if (!passedBotCheck) {
-    return NextResponse.json(
+    return Response.json(
       { code: 'BOT_VERIFICATION_FAILED', message: 'Please complete human verification and try again.' },
       { status: 400 }
     );
