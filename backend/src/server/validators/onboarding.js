@@ -1,0 +1,33 @@
+import { z } from 'zod';
+import { httpUrl } from '@placepilot/backend/server/validators/common';
+
+export const onboardingSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name is required').max(120),
+  image: httpUrl.optional().or(z.literal('')).nullable(),
+  college: z.string().trim().max(200).optional().nullable(),
+  degree: z.string().trim().max(120).optional().nullable(),
+  department: z.string().trim().max(120).optional().nullable(),
+  academicYear: z.string().trim().max(40).optional().nullable(),
+  graduationYear: z.coerce.number().int().min(2000).max(2040).optional().nullable(),
+  currentCgpa: z.coerce.number().min(0).max(10).optional().nullable(),
+  activeBacklogs: z.coerce.number().int().min(0).max(50).default(0),
+  skills: z.array(z.string().trim().min(1).max(60)).max(50).default([]),
+  programmingLanguages: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
+  preferredRoles: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
+  preferredLocations: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
+  internshipExperience: z.string().max(3000).optional().nullable(),
+  careerInterests: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
+  targetCompanies: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
+  expectedCtc: z.coerce.number().nonnegative().max(1000000000).optional().nullable(),
+  expectedCurrency: z.string().trim().min(3).max(5).default('INR'),
+  workModes: z.array(z.enum(['REMOTE', 'HYBRID', 'ONSITE'])).default(['ONSITE', 'HYBRID']),
+  openToOnCampus: z.boolean().default(true),
+  openToOffCampus: z.boolean().default(true),
+  linkedinUrl: httpUrl.optional().or(z.literal('')).nullable(),
+  githubUrl: httpUrl.optional().or(z.literal('')).nullable(),
+  portfolioUrl: httpUrl.optional().or(z.literal('')).nullable(),
+  timezone: z.string().trim().min(2).max(60).default('Asia/Kolkata'),
+  locale: z.string().trim().min(2).max(20).default('en-IN'),
+  currency: z.string().trim().min(3).max(5).default('INR'),
+  institutionCode: z.string().trim().max(60).optional().nullable(),
+});

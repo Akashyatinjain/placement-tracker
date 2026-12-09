@@ -31,8 +31,8 @@ PlacePilot AI is a production-oriented, full-stack placement and career manageme
    Copy `.env.example` to `.env` and set `DATABASE_URL`, `DIRECT_URL`, `BETTER_AUTH_SECRET`, and `DATA_ENCRYPTION_KEY`. Optional providers (OAuth, Redis, S3, Resend, Gemini/OpenAI, Inngest) safely degrade or disable when omitted.
 3. **Run database migrations & seed demo data**:
    ```bash
-   npx prisma generate
-   npx prisma migrate dev
+   npm run db:generate
+   npm run db:migrate
    npm run db:seed
    ```
 4. **Start development server**:
@@ -40,6 +40,12 @@ PlacePilot AI is a production-oriented, full-stack placement and career manageme
    npm run dev
    ```
    Open [http://localhost:3000](http://localhost:3000).
+
+## Repository Structure
+
+- `frontend/` — Next.js App Router pages, components, feature workspaces, Tailwind CSS, proxy gate, thin API route bridges, and Playwright E2E tests.
+- `backend/` — Prisma ORM schema/migrations/seed, Better Auth server, REST API controllers (`src/api/`), domain services/policies/validators (`src/server/`), Inngest background jobs (`src/jobs/`), and Vitest unit/integration tests.
+- `docs/` — Architecture, API, and Deployment guides.
 
 ### Seeded Development Accounts
 

@@ -1,11 +1,14 @@
 # Dependencies
 node_modules/
+*/node_modules/
 .pnp
 .pnp.*
 .yarn/*
 
 # Next.js
 .next/
+frontend/.next/
+frontend/out/
 out/
 build/
 dist/
@@ -14,6 +17,8 @@ dist/
 .env
 .env*.local
 .env.production
+frontend/.env*
+backend/.env*
 
 # Local storage & scratch
 .storage/
@@ -26,8 +31,11 @@ yarn-error.log*
 
 # Testing
 coverage/
+backend/coverage/
 playwright-report/
+frontend/playwright-report/
 test-results/
+frontend/test-results/
 
 # OS & Editor
 .DS_Store

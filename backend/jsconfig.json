@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@placepilot/backend/*": ["./src/*"]
+    }
+  },
+  "exclude": ["node_modules"]
+}

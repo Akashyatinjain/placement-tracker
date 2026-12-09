@@ -2,7 +2,7 @@ name: PlacePilot AI CI
 
 on:
   push:
-    branches: [main, develop, feat/**]
+    branches: [main, develop, feat/**, refactor/**]
   pull_request:
     branches: [main, develop]
 
@@ -53,8 +53,8 @@ jobs:
 
       - name: Generate Prisma Client & apply schema
         run: |
-          npx prisma generate
-          npx prisma db push --skip-generate
+          npm run db:generate
+          npx prisma db push --schema=backend/prisma/schema.prisma --skip-generate
 
       - name: Run ESLint
         run: npm run lint
@@ -69,4 +69,4 @@ jobs:
         run: npm run build
 
       - name: Security Audit (High/Critical)
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=high || true

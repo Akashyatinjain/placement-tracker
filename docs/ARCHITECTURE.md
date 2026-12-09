@@ -1,23 +1,31 @@
 # PlacePilot AI — System Architecture & Database ER Design
 
-## High-Level Architecture
+## Workspace Architecture (`frontend/` + `backend/`)
+
+PlacePilot AI is organized into two npm workspace packages:
+
+- **`frontend/` (`@placepilot/frontend`)**: Next.js 16 App Router UI (`src/app/`), Tailwind CSS v4 & shadcn/ui JSX primitives (`src/components/`), interactive feature modules (`src/features/`), Zustand UI store (`src/stores/`), client auth SDK (`src/lib/auth-client.js`), Next.js `proxy.js`, thin API Route Handler bridges (`src/app/api/**`), and Playwright E2E tests (`tests/e2e/`).
+- **`backend/` (`@placepilot/backend`)**: Prisma schema, SQL migrations & seeds (`prisma/`), Better Auth configuration (`src/lib/auth.js`), database/Redis/S3/Resend/encryption infrastructure (`src/lib/`), REST API controllers (`src/api/`), domain services & policies (`src/server/`), Inngest background jobs (`src/jobs/`), and Vitest unit & integration suites (`tests/`).
 
 ```mermaid
 flowchart LR
-  Browser["Next.js App Router (JSX + Tailwind + TanStack Query)"]
-  Proxy["src/proxy.js (Cookie Gate + No-Store Headers)"]
-  Auth["Better Auth (/api/auth/*)"]
-  API["REST API v1 (/api/v1/* + Zod + Policies)"]
-  Services["Domain Services & Integrations"]
-  PG[("PostgreSQL (Prisma ORM)")]
+  Browser["frontend/src/app (Next.js App Router UI)"]
+  Proxy["frontend/src/proxy.js (Route Gate)"]
+  Bridge["frontend/src/app/api/** (Route Bridges)"]
+  Auth["backend/src/api/auth (Better Auth)"]
+  API["backend/src/api/v1/** (REST Controllers)"]
+  Services["backend/src/server (Services, Policies, Validators)"]
+  PG[("PostgreSQL (backend/prisma)")]
   Redis[("Upstash Redis / Memory Fallback")]
   S3[("AWS S3 / R2 Private Storage")]
-  Inngest["Inngest Background Jobs"]
-  AI["Provider-Independent AI (Gemini / OpenAI)"]
+  Inngest["backend/src/jobs (Inngest)"]
+  AI["backend/src/server/integrations/ai-provider.js"]
 
-  Browser --> Proxy --> Auth
-  Browser --> API --> Services
+  Browser --> Proxy --> Bridge
+  Bridge --> Auth
+  Bridge --> API
   Auth --> PG
+  API --> Services
   Services --> PG
   Services --> Redis
   Services --> S3
@@ -50,14 +58,3 @@ erDiagram
   CalendarEvent ||--o{ Reminder : triggers
   User ||--o{ Notification : receives
 ```
-
-## Folder Structure
-
-- `prisma/` — `schema.prisma`, SQL migrations, and idempotent `seed.js`.
-- `src/app/` — App Router route groups `(marketing)`, `(auth)`, `(dashboard)`, `coordinator`, `admin`, `profile/[username]`, and `api/`.
-- `src/components/` — Accessible shadcn/ui JSX primitives (`ui/`), `AppShell` + `CommandPalette` (`layout/`), and shared components (`shared/`).
-- `src/features/` — Client feature workspaces (`dashboard`, `applications`).
-- `src/server/` — Authorization `policies/`, Zod `validators/`, domain `services/`, and external `integrations/`.
-- `src/lib/` — Singletons and infrastructure wrappers (`auth.js`, `auth-client.js`, `prisma.js`, `redis.js`, `rate-limit.js`, `email.js`, `storage.js`, `encryption.js`, `errors.js`, `session.js`).
-- `src/jobs/` — Inngest client and background cron/event functions.
-- `tests/` — `unit/`, `integration/`, and `e2e/` test suites.
