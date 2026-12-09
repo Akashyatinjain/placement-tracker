@@ -45,7 +45,13 @@ export async function assertOwnedReference(model, id, userId, label) {
 }
 
 export function visibleOpportunities(userId) {
-  return { isActive: true, OR: [{ createdByUserId: null }, { createdByUserId: userId }] };
+  return {
+    isActive: true,
+    OR: [
+      { createdByUserId: null, id: { notIn: ['opp-atlassian-sde', 'opp-razorpay-be'] } },
+      { createdByUserId: userId },
+    ],
+  };
 }
 
 /**

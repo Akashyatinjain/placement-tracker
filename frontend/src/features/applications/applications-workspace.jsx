@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDispatch, useSelector } from 'react-redux';
 import {
   DndContext,
   PointerSensor,
@@ -40,7 +41,10 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/shared/page-header';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { EmptyState } from '@/components/shared/empty-state';
-import { Skeleton } from '@/components/ui/skeleton';
+import { JobListStatus } from '@/features/jobs/job-list-status';
+import { applicationQuery, requestJobData, useDebouncedJobSearch } from '@/features/jobs/job-queries';
+import { parseApplicationsCsv } from '@/features/applications/application-csv';
+import { setApplicationView } from '@/stores/workspace-store';
 import { APPLICATION_STATUSES, APPLICATION_STATUS_META } from '@placepilot/backend/constants';
 import { formatCurrency, formatDateTime } from '@placepilot/backend/utils/format';
 
@@ -127,17 +131,19 @@ function KanbanColumn({ status, apps }) {
   );
 }
 
-export function ApplicationsWorkspace() {
+export function ApplicationsWorkspace({ newApplication = false }) {
   const queryClient = useQueryClient();
+  const dispatch = useDispatch();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
-  const [view, setView] = useState('kanban');
+  const view = useSelector((state) => state.workspace.applicationView);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [showArchived, setShowArchived] = useState(false);
+  const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState([]);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(newApplication);
   const [importOpen, setImportOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -163,24 +169,25 @@ export function ApplicationsWorkspace() {
     tagsText: '',
   });
 
-  const appsQuery = useQuery({
-    queryKey: ['applications', search, statusFilter, categoryFilter, showArchived],
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      if (search) params.set('search', search);
-      if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
-      if (showArchived) params.set('archived', 'true');
-      const res = await fetch(`/api/v1/applications?${params.toString()}`);
-      if (!res.ok) throw new Error('Failed to load applications');
-      return (await res.json()).data || [];
-    },
-  });
+  const appsQuery = useQuery(applicationQuery({
+    search: useDebouncedJobSearch(search),
+    status: statusFilter,
+    category: categoryFilter,
+    archived: showArchived,
+    page,
+  }));
 
-  const apps = useMemo(() => appsQuery.data || [], [appsQuery.data]);
+  const apps = useMemo(() => appsQuery.data?.data || [], [appsQuery.data]);
+  const pagination = appsQuery.data?.meta;
+
+  function changePage(nextPage) {
+    setPage(nextPage);
+    setSelectedIds([]);
+  }
 
   async function handleCreateSubmit(e) {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     try {
       const payload = {
@@ -203,20 +210,14 @@ export function ApplicationsWorkspace() {
         notesSummary: newApp.notesSummary || null,
         tags: newApp.tagsText.split(',').map((s) => s.trim()).filter(Boolean),
       };
-      const res = await fetch('/api/v1/applications', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        toast.error(json?.error?.message || 'Failed to add application');
-        return;
-      }
+      await requestJobData('/api/v1/applications', { method: 'POST', body: payload });
       toast.success('Application added');
       setCreateOpen(false);
       setNewApp((p) => ({ ...p, companyName: '', jobTitle: '', applicationUrl: '', notesSummary: '' }));
       queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
+    } catch (error) {
+      toast.error(error.message);
     } finally {
       setSaving(false);
     }
@@ -224,16 +225,14 @@ export function ApplicationsWorkspace() {
 
   async function handleStatusTransition(appId, nextStatus) {
     try {
-      const res = await fetch(`/api/v1/applications/${appId}/status`, {
+      await requestJobData(`/api/v1/applications/${appId}/status`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
+        body: { status: nextStatus },
       });
-      if (!res.ok) throw new Error();
       toast.success(`Moved to ${APPLICATION_STATUS_META[nextStatus]?.label || nextStatus}`);
       queryClient.invalidateQueries({ queryKey: ['applications'] });
-    } catch {
-      toast.error('Failed to persist status change');
+    } catch (error) {
+      toast.error(error.message);
     }
   }
 
@@ -248,49 +247,38 @@ export function ApplicationsWorkspace() {
   }
 
   async function handleBulkAction(action, status = undefined) {
-    if (selectedIds.length === 0) return;
-    const res = await fetch('/api/v1/applications', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: selectedIds, action, status }),
-    });
-    if (res.ok) {
-      toast.success(`Updated ${selectedIds.length} application(s)`);
+    const ids = apps.filter(({ id }) => selectedIds.includes(id)).map(({ id }) => id);
+    if (!ids.length || saving) return;
+    setSaving(true);
+    try {
+      await requestJobData('/api/v1/applications', { method: 'PATCH', body: { ids, action, status } });
+      toast.success(`Updated ${ids.length} application(s)`);
       setSelectedIds([]);
       queryClient.invalidateQueries({ queryKey: ['applications'] });
-    } else {
-      toast.error('Bulk update failed');
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   async function handleCsvImport(e) {
     e.preventDefault();
-    const lines = csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (lines.length === 0) return;
-    const rows = lines.slice(lines[0].toLowerCase().includes('company') ? 1 : 0).map((line) => {
-      const [companyName, jobTitle, status = 'APPLIED', location = '', jobSource = 'CSV Import'] = line
-        .split(',')
-        .map((c) => c.trim().replace(/^"|"$/g, ''));
-      return {
-        companyName: companyName || 'Unknown Company',
-        jobTitle: jobTitle || 'Software Engineer',
-        status: APPLICATION_STATUSES.includes(status) ? status : 'APPLIED',
-        location,
-        jobSource,
-      };
-    });
-    const res = await fetch('/api/v1/applications/import', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rows }),
-    });
-    if (res.ok) {
-      toast.success(`Imported ${rows.length} applications`);
+    if (saving) return;
+    setSaving(true);
+    try {
+      const rows = parseApplicationsCsv(csvText);
+      if (!rows.length || rows.length > 100) throw new Error('Enter 1 to 100 applications per import.');
+      const result = await requestJobData('/api/v1/applications/import', { method: 'POST', body: { rows } });
+      toast.success(`Imported ${result.importedCount} applications`);
       setImportOpen(false);
       setCsvText('');
       queryClient.invalidateQueries({ queryKey: ['applications'] });
-    } else {
-      toast.error('CSV import failed — verify format: Company,Role,Status,Location,Source');
+      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -334,13 +322,14 @@ export function ApplicationsWorkspace() {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <Input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); changePage(1); }}
+              maxLength={200}
               placeholder="Search company, role, location..."
               className="pl-8"
             />
           </div>
 
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value); changePage(1); }}>
             <SelectTrigger className="w-44"><SelectValue placeholder="All Statuses" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Statuses</SelectItem>
@@ -350,7 +339,7 @@ export function ApplicationsWorkspace() {
             </SelectContent>
           </Select>
 
-          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+          <Select value={categoryFilter} onValueChange={(value) => { setCategoryFilter(value); changePage(1); }}>
             <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Types</SelectItem>
@@ -362,14 +351,14 @@ export function ApplicationsWorkspace() {
           <Button
             variant={showArchived ? 'secondary' : 'ghost'}
             size="sm"
-            onClick={() => setShowArchived((v) => !v)}
+            onClick={() => { setShowArchived((v) => !v); changePage(1); }}
           >
             <Archive className="h-4 w-4" />
             {showArchived ? 'Showing Archived' : 'Active Only'}
           </Button>
         </div>
 
-        <Tabs value={view} onValueChange={setView}>
+        <Tabs value={view} onValueChange={(nextView) => dispatch(setApplicationView(nextView))}>
           <TabsList>
             <TabsTrigger value="kanban"><Kanban className="mr-1 h-3.5 w-3.5" /> Kanban</TabsTrigger>
             <TabsTrigger value="table"><Table2 className="mr-1 h-3.5 w-3.5" /> Table</TabsTrigger>
@@ -399,8 +388,8 @@ export function ApplicationsWorkspace() {
       ) : null}
 
       {/* Content Views */}
-      {appsQuery.isLoading ? (
-        <Skeleton className="h-80 w-full rounded-xl" />
+      {appsQuery.isPending || (appsQuery.isError && !appsQuery.data) ? (
+        <JobListStatus query={appsQuery} label="applications" />
       ) : apps.length === 0 ? (
         <EmptyState
           title="No applications match your filters"
@@ -554,6 +543,14 @@ export function ApplicationsWorkspace() {
           ))}
         </div>
       )}
+
+      {pagination && (page > 1 || pagination.totalPages > 1) ? (
+        <div className="flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
+          <span>{pagination.total} applications · Page {Math.min(page, pagination.totalPages)} of {pagination.totalPages}</span>
+          <Button size="sm" variant="outline" disabled={page >= pagination.totalPages} onClick={() => changePage(page + 1)}>Next</Button>
+        </div>
+      ) : null}
 
       {/* Create Application Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

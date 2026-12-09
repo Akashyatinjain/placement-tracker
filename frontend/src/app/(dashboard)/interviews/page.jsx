@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'sonner';
 import { Bookmark, CalendarClock, ExternalLink, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,20 +12,18 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
 import { formatDateTime } from '@placepilot/backend/utils/format';
+import { INTERVIEW_QUESTION_CATEGORIES } from '@placepilot/backend/constants';
+import { JobListStatus } from '@/features/jobs/job-list-status';
+import { interviewQuery, requestJobData } from '@/features/jobs/job-queries';
+import { setInterviewCategory, setInterviewTab } from '@/stores/workspace-store';
 
-export default function InterviewsPage() {
-  const queryClient = useQueryClient();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [answerDrafts, setAnswerDrafts] = useState({});
-
-  const [form, setForm] = useState({
+const emptyInterview = {
     companyName: '',
     jobRole: '',
     roundName: 'Technical Round 1',
@@ -34,74 +33,72 @@ export default function InterviewsPage() {
     meetingLink: '',
     interviewerInfo: '',
     prepNotes: '',
-  });
+};
 
-  const ivQuery = useQuery({
-    queryKey: ['interviews', categoryFilter],
-    queryFn: async () => {
-      const p = new URLSearchParams();
-      if (categoryFilter !== 'ALL') p.set('category', categoryFilter);
-      const res = await fetch(`/api/v1/interviews?${p.toString()}`);
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data;
+export default function InterviewsPage() {
+  const queryClient = useQueryClient();
+  const dispatch = useDispatch();
+  const tab = useSelector((state) => state.workspace.interviewTab);
+  const categoryFilter = useSelector((state) => state.workspace.interviewCategory);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [answerDrafts, setAnswerDrafts] = useState({});
+  const [form, setForm] = useState(emptyInterview);
+  const trackerQuery = useQuery({ ...interviewQuery(), enabled: tab === 'tracker' });
+  const questionsQuery = useQuery({ ...interviewQuery('questions', categoryFilter), enabled: tab === 'bank' });
+  const interviewMutation = useMutation({
+    mutationFn: ({ path = '/api/v1/interviews', method, body }) => requestJobData(path, { method, body }),
+    onSuccess: async (_, { method, message }) => {
+      if (method === 'POST') {
+        setModalOpen(false);
+        setForm(emptyInterview);
+      }
+      toast.success(message);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['interviews', 'tracker'] }),
+        queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] }),
+      ]);
     },
+    onError: (error) => toast.error(error.message),
+  });
+  const answerMutation = useMutation({
+    mutationFn: (body) => requestJobData('/api/v1/interviews', { method: 'PATCH', body }),
+    onSuccess: async () => {
+      toast.success('Question progress saved');
+      await queryClient.invalidateQueries({ queryKey: ['interviews', 'questions'] });
+    },
+    onError: (error) => toast.error(error.message),
   });
 
-  async function scheduleInterview(e) {
+  function scheduleInterview(e) {
     e.preventDefault();
-    const res = await fetch('/api/v1/interviews', {
+    interviewMutation.mutate({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      message: 'Interview scheduled',
+      body: {
         ...form,
         scheduledAt: new Date(form.scheduledAt).toISOString(),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         durationMinutes: Number(form.durationMinutes || 45),
-      }),
+      },
     });
-    if (res.ok) {
-      toast.success('Interview scheduled & reminders queued (1d and 1h prior)');
-      setModalOpen(false);
-      setForm({ companyName: '', jobRole: '', roundName: 'Technical Round 1', interviewType: 'TECHNICAL', scheduledAt: '', durationMinutes: '45', meetingLink: '', interviewerInfo: '', prepNotes: '' });
-      queryClient.invalidateQueries({ queryKey: ['interviews'] });
-    } else {
-      toast.error('Unable to schedule interview');
-    }
   }
 
-  async function updateInterviewResult(id, result) {
-    const res = await fetch(`/api/v1/interviews/${id}`, {
+  function updateInterviewResult(id, result) {
+    interviewMutation.mutate({
+      path: `/api/v1/interviews/${id}`,
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ result }),
+      message: 'Interview result updated',
+      body: { result },
     });
-    if (res.ok) {
-      toast.success('Interview result updated');
-      queryClient.invalidateQueries({ queryKey: ['interviews'] });
-    }
   }
 
-  async function deleteInterview(id) {
-    const res = await fetch(`/api/v1/interviews/${id}`, { method: 'DELETE' });
-    if (res.ok) {
-      toast.success('Interview deleted');
-      queryClient.invalidateQueries({ queryKey: ['interviews'] });
-    }
+  function deleteInterview(id) {
+    interviewMutation.mutate({ path: `/api/v1/interviews/${id}`, method: 'DELETE', message: 'Interview deleted' });
   }
 
-  async function saveQuestionAnswer(questionId, isBookmarked = undefined) {
-    const answerText = answerDrafts[questionId] ?? '';
-    const res = await fetch('/api/v1/interviews', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ questionId, answerText, isBookmarked }),
-    });
-    if (res.ok) {
-      toast.success('Question progress saved');
-      queryClient.invalidateQueries({ queryKey: ['interviews'] });
-    }
-  }
-
-  const data = ivQuery.data;
+  const interviews = trackerQuery.data?.interviews ?? [];
+  const questions = questionsQuery.data?.questionBank ?? [];
 
   return (
     <div className="space-y-6">
@@ -121,14 +118,16 @@ export default function InterviewsPage() {
         }
       />
 
-      <Tabs defaultValue="tracker">
+      <Tabs value={tab} onValueChange={(nextTab) => dispatch(setInterviewTab(nextTab))}>
         <TabsList>
-          <TabsTrigger value="tracker">Scheduled Interviews ({data?.interviews?.length || 0})</TabsTrigger>
-          <TabsTrigger value="bank">Question Bank ({data?.questionBank?.length || 0})</TabsTrigger>
+          <TabsTrigger value="tracker">Scheduled Interviews{trackerQuery.data ? ` (${interviews.length})` : ''}</TabsTrigger>
+          <TabsTrigger value="bank">Question Bank{questionsQuery.data ? ` (${questions.length})` : ''}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="tracker" className="space-y-4">
-          {(data?.interviews || []).length === 0 ? (
+          {trackerQuery.isPending || (trackerQuery.isError && !trackerQuery.data) ? (
+            <JobListStatus query={trackerQuery} label="interviews" />
+          ) : interviews.length === 0 ? (
             <EmptyState
               icon={CalendarClock}
               title="No interviews scheduled yet"
@@ -137,7 +136,7 @@ export default function InterviewsPage() {
             />
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
-              {(data?.interviews || []).map((iv) => (
+              {interviews.map((iv) => (
                 <Card key={iv.id}>
                   <CardHeader className="pb-3">
                     <div className="flex items-start justify-between gap-2">
@@ -156,8 +155,8 @@ export default function InterviewsPage() {
                     </p>
                     {iv.prepNotes ? <p className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-950">{iv.prepNotes}</p> : null}
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Select value={iv.result} onValueChange={(v) => updateInterviewResult(iv.id, v)}>
-                        <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
+                      <Select value={iv.result} disabled={interviewMutation.isPending} onValueChange={(v) => updateInterviewResult(iv.id, v)}>
+                        <SelectTrigger aria-label={`Result for ${iv.companyName}`} className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           {['PENDING', 'PASSED', 'FAILED', 'RESCHEDULED', 'CANCELLED'].map((r) => (
                             <SelectItem key={r} value={r}>{r}</SelectItem>
@@ -170,7 +169,7 @@ export default function InterviewsPage() {
                             <a href={iv.meetingLink} target="_blank" rel="noreferrer">Join <ExternalLink className="h-3 w-3" /></a>
                           </Button>
                         ) : null}
-                        <Button variant="ghost" size="icon-sm" onClick={() => deleteInterview(iv.id)}>
+                        <Button aria-label={`Remove interview with ${iv.companyName}`} disabled={interviewMutation.isPending} variant="ghost" size="icon-sm" onClick={() => deleteInterview(iv.id)}>
                           <Trash2 className="h-4 w-4 text-rose-600" />
                         </Button>
                       </div>
@@ -184,17 +183,21 @@ export default function InterviewsPage() {
 
         <TabsContent value="bank" className="space-y-4">
           <div className="flex items-center gap-3">
-            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-              <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
+            <Select value={categoryFilter} onValueChange={(category) => dispatch(setInterviewCategory(category))}>
+              <SelectTrigger aria-label="Question category" className="w-56"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="ALL">All 15 Categories</SelectItem>
-                {(data?.categories || []).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                <SelectItem value="ALL">All categories</SelectItem>
+                {INTERVIEW_QUESTION_CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
 
-          <div className="space-y-3">
-            {(data?.questionBank || []).map((q) => (
+          {questionsQuery.isPending || (questionsQuery.isError && !questionsQuery.data) ? (
+            <JobListStatus query={questionsQuery} label="interview questions" />
+          ) : questions.length === 0 ? (
+            <EmptyState title="No questions in this category" />
+          ) : <div className="space-y-3">
+            {questions.map((q) => (
               <Card key={q.id}>
                 <CardContent className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-3">
@@ -211,7 +214,9 @@ export default function InterviewsPage() {
                     <Button
                       variant={q.userAnswer?.isBookmarked ? 'default' : 'ghost'}
                       size="icon-sm"
-                      onClick={() => saveQuestionAnswer(q.id, !q.userAnswer?.isBookmarked)}
+                      aria-label={q.userAnswer?.isBookmarked ? 'Remove bookmark' : 'Bookmark question'}
+                      disabled={answerMutation.isPending}
+                      onClick={() => answerMutation.mutate({ questionId: q.id, isBookmarked: !q.userAnswer?.isBookmarked })}
                     >
                       <Bookmark className="h-4 w-4" />
                     </Button>
@@ -223,18 +228,21 @@ export default function InterviewsPage() {
                       value={answerDrafts[q.id] !== undefined ? answerDrafts[q.id] : q.userAnswer?.answerText || ''}
                       onChange={(e) => setAnswerDrafts((p) => ({ ...p, [q.id]: e.target.value }))}
                     />
-                    <Button size="sm" variant="outline" onClick={() => saveQuestionAnswer(q.id)}>Save</Button>
+                    <Button size="sm" variant="outline" disabled={answerMutation.isPending} onClick={() => answerMutation.mutate({ questionId: q.id, answerText: answerDrafts[q.id] ?? q.userAnswer?.answerText ?? '' })}>Save</Button>
                   </div>
                 </CardContent>
               </Card>
             ))}
-          </div>
+          </div>}
         </TabsContent>
       </Tabs>
 
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="max-w-lg">
-          <DialogHeader><DialogTitle>Schedule Interview Round</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Schedule Interview Round</DialogTitle>
+            <DialogDescription>Enter the start time in your browser’s time zone.</DialogDescription>
+          </DialogHeader>
           <form onSubmit={scheduleInterview} className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <Label>Company *</Label>
@@ -277,7 +285,7 @@ export default function InterviewsPage() {
             </div>
             <DialogFooter className="sm:col-span-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-              <Button type="submit">Save & Schedule Reminders</Button>
+              <Button type="submit" disabled={interviewMutation.isPending}>{interviewMutation.isPending ? 'Saving…' : 'Save & Schedule Reminders'}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

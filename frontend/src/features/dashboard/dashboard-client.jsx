@@ -22,6 +22,7 @@ import {
   GitBranch,
   LayoutGrid,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Target,
@@ -57,33 +58,68 @@ export function DashboardClient({ user }) {
   };
   const [widgets, setWidgets] = useState(initialWidgets);
   const [customizing, setCustomizing] = useState(false);
+  const [savingWidgets, setSavingWidgets] = useState(false);
+
+
 
   const analyticsQuery = useQuery({
-    queryKey: ['dashboard-analytics'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/analytics');
-      if (!res.ok) throw new Error('Failed to load analytics');
+    queryKey: ['dashboard-analytics', user.id],
+    staleTime: 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    retry: 1,
+
+    queryFn: async ({ signal }) => {
+      const res = await fetch('/api/v1/analytics', {
+        signal,
+      });
+
+      if (!res.ok) {
+        throw new Error('Failed to load analytics');
+      }
+
       return (await res.json()).data;
     },
   });
 
   const oppsQuery = useQuery({
-    queryKey: ['dashboard-opps'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/opportunities');
-      if (!res.ok) return [];
+    queryKey: ['dashboard-opps', user.id],
+    staleTime: 5 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    enabled: widgets.opportunities,
+    retry: 1,
+
+    queryFn: async ({ signal }) => {
+      const res = await fetch('/api/v1/opportunities', {
+        signal,
+      });
+
+      if (!res.ok) {
+        throw new Error('Failed to load opportunities');
+      }
+
       return (await res.json()).data || [];
     },
   });
 
   async function toggleWidget(key) {
     const next = { ...widgets, [key]: !widgets[key] };
-    setWidgets(next);
-    await fetch('/api/v1/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dashboardWidgets: next }),
-    }).catch(() => {});
+    setSavingWidgets(true);
+    try {
+      const res = await fetch('/api/v1/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dashboardWidgets: next }),
+      });
+      if (!res.ok) throw new Error();
+      setWidgets(next);
+    } catch {
+      toast.error('Unable to save widget preferences');
+    } finally {
+      setSavingWidgets(false);
+    }
   }
 
   async function toggleTask(task) {
@@ -106,17 +142,17 @@ export function DashboardClient({ user }) {
 
   const kpiCards = kpis
     ? [
-        { label: 'Total Applications', value: kpis.totalApplications, note: `${kpis.activeApplications} active` },
-        { label: 'Shortlisted', value: kpis.shortlistedApplications, note: `${kpis.appToInterviewRate}% app→interview` },
-        { label: 'Upcoming Interviews', value: kpis.upcomingInterviews, note: `${kpis.onlineAssessments} OAs pending` },
-        { label: 'Offers Received', value: kpis.offersReceived, note: `${kpis.appToOfferRate}% app→offer` },
-        { label: 'Coding Solved', value: kpis.codingProblemsSolved, note: `${kpis.dsaProblemsSolved} in DSA tracker` },
-        {
-          label: 'Deadlines & Match',
-          value: kpis.upcomingDeadlinesCount,
-          note: kpis.avgResumeMatchScore !== null ? `${kpis.avgResumeMatchScore}% avg ATS est.` : 'Run resume check',
-        },
-      ]
+      { label: 'Total Applications', value: kpis.totalApplications, note: `${kpis.activeApplications} active` },
+      { label: 'Shortlisted', value: kpis.shortlistedApplications, note: `${kpis.appToInterviewRate}% app→interview` },
+      { label: 'Upcoming Interviews', value: kpis.upcomingInterviews, note: `${kpis.onlineAssessments} OAs pending` },
+      { label: 'Offers Received', value: kpis.offersReceived, note: `${kpis.appToOfferRate}% app→offer` },
+      { label: 'Coding Solved', value: kpis.codingProblemsSolved, note: `${kpis.dsaProblemsSolved} in DSA tracker` },
+      {
+        label: 'Deadlines & Match',
+        value: kpis.upcomingDeadlinesCount,
+        note: kpis.avgResumeMatchScore !== null ? `${kpis.avgResumeMatchScore}% avg ATS est.` : 'Run resume check',
+      },
+    ]
     : [];
 
   return (
@@ -126,6 +162,18 @@ export function DashboardClient({ user }) {
         description="Your placement pipeline, interviews, coding momentum, and deadlines — computed live from your workspace."
         actions={
           <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={analyticsQuery.isFetching}
+              onClick={() => {
+                analyticsQuery.refetch();
+                oppsQuery.refetch();
+              }}
+            >
+              <RefreshCw className={analyticsQuery.isFetching ? 'animate-spin' : ''} />
+              Refresh
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setCustomizing((v) => !v)}>
               <SlidersHorizontal className="h-4 w-4" />
               Customize Widgets
@@ -153,7 +201,7 @@ export function DashboardClient({ user }) {
               ['opportunities', 'Recommended Opportunities'],
             ].map(([key, label]) => (
               <label key={key} className="flex cursor-pointer items-center gap-2">
-                <Checkbox checked={Boolean(widgets[key])} onCheckedChange={() => toggleWidget(key)} />
+                <Checkbox checked={Boolean(widgets[key])} disabled={savingWidgets} onCheckedChange={() => toggleWidget(key)} />
                 <span>{label}</span>
               </label>
             ))}
@@ -175,6 +223,12 @@ export function DashboardClient({ user }) {
             <Link href="/onboarding">Complete Profile</Link>
           </Button>
         </div>
+      ) : null}
+
+      {analyticsQuery.isError ? (
+        <p role="alert" className="rounded-xl border border-rose-200 p-4 text-sm text-rose-700 dark:border-rose-900 dark:text-rose-300">
+          Could not refresh workspace statistics. Use Refresh to try again.
+        </p>
       ) : null}
 
       {analyticsQuery.isLoading ? (
@@ -492,8 +546,14 @@ export function DashboardClient({ user }) {
           <CardContent>
             {oppsQuery.isLoading ? (
               <Skeleton className="h-24 w-full" />
+            ) : oppsQuery.isError && !oppsQuery.data ? (
+              <EmptyState title="Could not load opportunities" action={<Button size="sm" onClick={() => oppsQuery.refetch()}>Retry</Button>} />
             ) : (oppsQuery.data || []).length === 0 ? (
-              <EmptyState title="No active opportunities" description="Import a job URL or check campus placements." />
+              <EmptyState
+                title="No saved opportunities"
+                description="Save a live employer opening to see it here."
+                action={<Button size="sm" asChild><Link href="/opportunities">Browse Live Openings</Link></Button>}
+              />
             ) : (
               <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                 {(oppsQuery.data || []).slice(0, 3).map((opp) => (

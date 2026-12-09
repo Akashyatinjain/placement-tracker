@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'sonner';
 import { BookmarkPlus, CheckCircle2, Compass, ExternalLink, Plus, Search, ShieldCheck, XCircle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,52 +15,97 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
-import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { LiveJobBoards } from '@/features/opportunities/live-job-boards';
+import { JobListStatus } from '@/features/jobs/job-list-status';
+import { requestJobData, savedJobsQuery, useDebouncedJobSearch } from '@/features/jobs/job-queries';
+import { setOpportunitiesTab } from '@/stores/workspace-store';
 import { formatCurrency, formatDateTime } from '@placepilot/backend/utils/format';
+
+const emptyOpportunity = {
+  companyName: '',
+  title: '',
+  source: 'Official Career Page',
+  sourceUrl: '',
+  employmentType: '',
+  category: 'OFF_CAMPUS',
+  workMode: '',
+  location: '',
+  salaryMin: '',
+  requiredSkillsText: '',
+  description: '',
+};
 
 export default function OpportunitiesPage() {
   const queryClient = useQueryClient();
+  const dispatch = useDispatch();
+  const tab = useSelector((state) => state.workspace.opportunitiesTab);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
   const [workMode, setWorkMode] = useState('ALL');
   const [importOpen, setImportOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-
-  const [form, setForm] = useState({
-    companyName: '',
-    title: '',
-    source: 'Official Career Page',
-    sourceUrl: '',
-    employmentType: 'FULL_TIME',
-    category: 'OFF_CAMPUS',
-    workMode: 'HYBRID',
-    location: '',
-    salaryMin: '',
-    requiredSkillsText: '',
-    description: '',
-  });
+  const [form, setForm] = useState(emptyOpportunity);
 
   const oppsQuery = useQuery({
-    queryKey: ['opportunities', search, category, workMode],
-    queryFn: async () => {
-      const p = new URLSearchParams();
-      if (search) p.set('search', search);
-      if (category !== 'ALL') p.set('category', category);
-      if (workMode !== 'ALL') p.set('workMode', workMode);
-      const res = await fetch(`/api/v1/opportunities?${p.toString()}`);
-      if (!res.ok) throw new Error('Failed to load opportunities');
-      return (await res.json()).data || [];
-    },
+    ...savedJobsQuery({ search: useDebouncedJobSearch(search), category, workMode }),
+    enabled: tab === 'saved',
   });
+
+  const addToTracker = useMutation({
+    mutationFn: (opportunity) => requestJobData('/api/v1/applications', {
+      method: 'POST',
+      body: {
+        companyName: opportunity.companyName,
+        jobTitle: opportunity.title,
+        jobDescription: opportunity.description,
+        jobSource: opportunity.source,
+        applicationUrl: opportunity.sourceUrl,
+        employmentType: opportunity.employmentType,
+        category: opportunity.category,
+        location: opportunity.location,
+        workMode: opportunity.workMode,
+        salaryAmount: opportunity.salaryMax ?? opportunity.salaryMin,
+        salaryCurrency: opportunity.salaryCurrency,
+        requiredSkills: opportunity.requiredSkills,
+        deadline: opportunity.deadline,
+        status: 'SAVED',
+        opportunityId: opportunity.id,
+      },
+    }),
+    onSuccess: async (_, opportunity) => {
+      toast.success(`Saved ${opportunity.companyName} · ${opportunity.title} to your Application Tracker`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['applications'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] }),
+      ]);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
+  function openImport(job = null) {
+    setForm(job ? {
+      ...emptyOpportunity,
+      companyName: job.companyName,
+      title: job.title,
+      sourceUrl: job.url,
+      location: job.location,
+      employmentType: job.isInternship ? 'INTERNSHIP' : '',
+    } : emptyOpportunity);
+    setImportOpen(true);
+  }
 
   async function handleImport(e) {
     e.preventDefault();
+    if (!form.employmentType || !form.workMode) {
+      toast.error('Choose the employment type and work mode from the listing.');
+      return;
+    }
     setSubmitting(true);
     try {
-      const res = await fetch('/api/v1/opportunities/import', {
+      const imported = await requestJobData('/api/v1/opportunities/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           companyName: form.companyName,
           title: form.title,
           source: form.source,
@@ -71,51 +117,21 @@ export default function OpportunitiesPage() {
           salaryMin: form.salaryMin ? Number(form.salaryMin) : null,
           requiredSkills: form.requiredSkillsText.split(',').map((s) => s.trim()).filter(Boolean),
           description: form.description || null,
-        }),
+        },
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        toast.error(json?.error?.message || 'Unable to import opportunity');
-        return;
-      }
-      if (json.data.duplicateDetected) {
-        toast.info(json.data.message || 'Duplicate listing detected — opened existing record.');
-      } else {
-        toast.success('Opportunity imported and verified');
-      }
+      if (imported.duplicateDetected) toast.info(imported.message || 'Already in your opportunities.');
+      else toast.success('Opportunity saved');
       setImportOpen(false);
+      setSearch('');
+      setCategory('ALL');
+      setWorkMode('ALL');
+      dispatch(setOpportunitiesTab('saved'));
       queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-opps'] });
+    } catch (error) {
+      toast.error(error.message);
     } finally {
       setSubmitting(false);
-    }
-  }
-
-  async function saveToTracker(opp) {
-    const res = await fetch('/api/v1/applications', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        companyName: opp.companyName,
-        jobTitle: opp.title,
-        jobDescription: opp.description,
-        jobSource: opp.source,
-        applicationUrl: opp.sourceUrl,
-        employmentType: opp.employmentType,
-        category: opp.category,
-        location: opp.location,
-        workMode: opp.workMode,
-        salaryAmount: opp.salaryMax || opp.salaryMin || null,
-        salaryCurrency: opp.salaryCurrency || 'INR',
-        requiredSkills: opp.requiredSkills || [],
-        deadline: opp.deadline,
-        status: 'SAVED',
-        opportunityId: opp.id,
-      }),
-    });
-    if (res.ok) {
-      toast.success(`Saved ${opp.companyName} — ${opp.title} to your Application Tracker`);
-    } else {
-      toast.error('Could not save application');
     }
   }
 
@@ -123,15 +139,24 @@ export default function OpportunitiesPage() {
     <div className="space-y-6">
       <PageHeader
         title="Discover Opportunities"
-        description="Curated & manually imported roles with SSRF-safe URL verification, duplicate detection, and explainable skill matching."
+        description="Find current openings from employer job boards and save roles to your placement workspace."
         breadcrumbs={[{ label: 'Dashboard', href: '/dashboard' }, { label: 'Opportunities' }]}
         actions={
-          <Button size="sm" onClick={() => setImportOpen(true)}>
+          <Button size="sm" onClick={() => openImport()}>
             <Plus className="h-4 w-4" /> Import Job URL
           </Button>
         }
       />
 
+      <Tabs value={tab} onValueChange={(value) => dispatch(setOpportunitiesTab(value))}>
+        <TabsList>
+          <TabsTrigger value="live">Live openings</TabsTrigger>
+          <TabsTrigger value="saved">Saved opportunities</TabsTrigger>
+        </TabsList>
+        <TabsContent value="live">
+          <LiveJobBoards onImport={openImport} />
+        </TabsContent>
+        <TabsContent value="saved" className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
         <div className="relative flex-1 min-w-[220px]">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
@@ -156,17 +181,14 @@ export default function OpportunitiesPage() {
         </Select>
       </div>
 
-      {oppsQuery.isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          <Skeleton className="h-52 w-full rounded-xl" />
-          <Skeleton className="h-52 w-full rounded-xl" />
-        </div>
+      {oppsQuery.isPending || (oppsQuery.isError && !oppsQuery.data) ? (
+        <JobListStatus query={oppsQuery} label="saved opportunities" />
       ) : (oppsQuery.data || []).length === 0 ? (
         <EmptyState
           icon={Compass}
           title="No opportunities match your filters"
           description="Save an external job link from LinkedIn, Indeed, Naukri, Internshala, Unstop, Wellfound, or an official career page."
-          action={<Button size="sm" onClick={() => setImportOpen(true)}>Import Opportunity</Button>}
+          action={<Button size="sm" onClick={() => openImport()}>Import Opportunity</Button>}
         />
       ) : (
         <div className="grid gap-5 lg:grid-cols-2">
@@ -229,7 +251,7 @@ export default function OpportunitiesPage() {
                         </a>
                       </Button>
                     ) : null}
-                    <Button size="sm" onClick={() => saveToTracker(opp)}>
+                    <Button size="sm" disabled={addToTracker.isPending} onClick={() => addToTracker.mutate(opp)}>
                       <BookmarkPlus className="h-3.5 w-3.5" /> Save to Tracker
                     </Button>
                   </div>
@@ -239,13 +261,15 @@ export default function OpportunitiesPage() {
           ))}
         </div>
       )}
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>Import Job or Internship Opportunity</DialogTitle>
             <DialogDescription>
-              URLs are validated against SSRF/internal hosts and checked for duplicates. Never scrapes restricted sites.
+              Confirm the details from the employer listing before saving.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleImport} className="grid gap-3 sm:grid-cols-2">
@@ -275,6 +299,29 @@ export default function OpportunitiesPage() {
             <div className="space-y-1">
               <Label htmlFor="imp-loc">Location</Label>
               <Input id="imp-loc" placeholder="Bengaluru / Remote" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="imp-job-type">Employment type</Label>
+              <Select value={form.employmentType} onValueChange={(employmentType) => setForm({ ...form, employmentType })}>
+                <SelectTrigger id="imp-job-type"><SelectValue placeholder="Select type" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="FULL_TIME">Full-time</SelectItem>
+                  <SelectItem value="INTERNSHIP">Internship</SelectItem>
+                  <SelectItem value="CONTRACT">Contract</SelectItem>
+                  <SelectItem value="PART_TIME">Part-time</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="imp-work-mode">Work mode</Label>
+              <Select value={form.workMode} onValueChange={(workMode) => setForm({ ...form, workMode })}>
+                <SelectTrigger id="imp-work-mode"><SelectValue placeholder="Select mode" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ONSITE">Onsite</SelectItem>
+                  <SelectItem value="HYBRID">Hybrid</SelectItem>
+                  <SelectItem value="REMOTE">Remote</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1">
               <Label htmlFor="imp-sal">Minimum Salary (INR)</Label>

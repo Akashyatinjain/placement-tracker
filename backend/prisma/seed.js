@@ -235,13 +235,14 @@ async function main() {
 
   const opp1 = await prisma.jobOpportunity.upsert({
     where: { dedupeKey: 'atlassian-sde1-2027' },
-    update: {},
+    update: { createdByUserId: student.id, source: 'Development sample', lastVerifiedAt: null },
     create: {
       id: 'opp-atlassian-sde',
+      createdByUserId: student.id,
       companyName: 'Atlassian',
       title: 'Software Engineer (Grad 2027)',
       description: 'Build scalable collaboration microservices with Java, Node.js, React, and PostgreSQL.',
-      source: 'Official Career Page',
+      source: 'Development sample',
       sourceUrl: 'https://www.atlassian.com/company/careers',
       dedupeKey: 'atlassian-sde1-2027',
       employmentType: 'FULL_TIME',
@@ -254,19 +255,19 @@ async function main() {
       salaryCurrency: 'INR',
       requiredSkills: ['Java', 'JavaScript', 'React', 'PostgreSQL', 'System Design', 'Docker'],
       deadline: new Date(Date.now() + 12 * 86400000),
-      lastVerifiedAt: new Date(),
     },
   });
 
   const opp2 = await prisma.jobOpportunity.upsert({
     where: { dedupeKey: 'razorpay-backend-sde' },
-    update: {},
+    update: { createdByUserId: student.id, source: 'Development sample', lastVerifiedAt: null },
     create: {
       id: 'opp-razorpay-be',
+      createdByUserId: student.id,
       companyName: 'Razorpay',
       title: 'Backend Engineer — Payments Core',
       description: 'Work on high-throughput payment settlement pipelines using Node.js, Go, Redis, and PostgreSQL.',
-      source: 'LinkedIn Job Link',
+      source: 'Development sample',
       sourceUrl: 'https://razorpay.com/jobs',
       dedupeKey: 'razorpay-backend-sde',
       employmentType: 'FULL_TIME',
@@ -279,7 +280,6 @@ async function main() {
       salaryCurrency: 'INR',
       requiredSkills: ['Node.js', 'PostgreSQL', 'Redis', 'REST APIs', 'Docker', 'Kubernetes'],
       deadline: new Date(Date.now() + 7 * 86400000),
-      lastVerifiedAt: new Date(),
     },
   });
 

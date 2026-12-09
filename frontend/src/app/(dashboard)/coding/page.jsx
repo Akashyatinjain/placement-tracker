@@ -145,8 +145,8 @@ export default function CodingDashboardPage() {
                       {linked ? `@${linked.username}` : 'Not linked'}
                     </CardDescription>
                   </div>
-                  <Badge variant={linked?.dataOrigin === 'SYNCED' ? 'success' : linked ? 'default' : 'outline'}>
-                    {linked ? (linked.dataOrigin === 'SYNCED' ? 'Synced' : 'Manually Entered') : 'Unavailable'}
+                  <Badge variant={linked?.syncStatus === 'SYNC_FAILED' ? 'destructive' : linked?.dataOrigin === 'SYNCED' ? 'success' : linked ? 'default' : 'outline'}>
+                    {linked?.syncStatus === 'SYNC_FAILED' ? 'Sync failed' : linked ? (linked.dataOrigin === 'SYNCED' ? 'Synced' : 'Manually Entered') : 'Unavailable'}
                   </Badge>
                 </div>
               </CardHeader>
@@ -165,6 +165,10 @@ export default function CodingDashboardPage() {
                   </p>
                 )}
 
+                {linked?.platform === 'CODEFORCES' && linked.dataOrigin === 'SYNCED' ? (
+                  <p className="text-slate-500">Solve counts cover the latest 500 public submissions.</p>
+                ) : null}
+                {linked?.lastError ? <p className="text-rose-600">{linked.lastError}</p> : null}
                 <div className="flex items-center justify-between gap-2">
                   {linked?.profileUrl ? (
                     <Button variant="outline" size="sm" asChild>

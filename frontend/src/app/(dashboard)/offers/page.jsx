@@ -1,54 +1,64 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Award, Plus, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
+import { JobListStatus } from '@/features/jobs/job-list-status';
+import { offerQuery, requestJobData } from '@/features/jobs/job-queries';
 import { formatCurrency, formatDateTime } from '@placepilot/backend/utils/format';
+
+const emptyOffer = {
+  companyName: '',
+  role: '',
+  annualCtc: '',
+  fixedSalary: '',
+  variableSalary: '0',
+  joiningBonus: '0',
+  stockOptionsValue: '0',
+  currency: 'INR',
+  location: '',
+  offerExpiryDate: '',
+  noticePeriodDays: '',
+  bondDetails: '',
+};
 
 export default function OffersPage() {
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({
-    companyName: '',
-    role: '',
-    annualCtc: '',
-    fixedSalary: '',
-    variableSalary: '0',
-    joiningBonus: '0',
-    stockOptionsValue: '0',
-    currency: 'INR',
-    location: '',
-    offerExpiryDate: '',
-    noticePeriodDays: '60',
-    bondDetails: '',
-  });
-
-  const offersQuery = useQuery({
-    queryKey: ['offers'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/offers');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data || [];
+  const [form, setForm] = useState(emptyOffer);
+  const offersQuery = useQuery(offerQuery());
+  const offerMutation = useMutation({
+    mutationFn: ({ path = '/api/v1/offers', method, body }) => requestJobData(path, { method, body }),
+    onSuccess: async (_, { method }) => {
+      if (method === 'POST') {
+        setModalOpen(false);
+        setForm(emptyOffer);
+        toast.success('Offer recorded');
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: offerQuery().queryKey }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] }),
+        queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+      ]);
     },
+    onError: (error) => toast.error(error.message),
   });
 
-  async function saveOffer(e) {
+  function saveOffer(e) {
     e.preventDefault();
-    const res = await fetch('/api/v1/offers', {
+    offerMutation.mutate({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         companyName: form.companyName,
         role: form.role,
         annualCtc: Number(form.annualCtc),
@@ -61,27 +71,8 @@ export default function OffersPage() {
         offerExpiryDate: form.offerExpiryDate ? new Date(form.offerExpiryDate).toISOString() : null,
         noticePeriodDays: form.noticePeriodDays ? Number(form.noticePeriodDays) : null,
         bondDetails: form.bondDetails || null,
-      }),
+      },
     });
-    if (res.ok) {
-      toast.success('Offer recorded securely');
-      setModalOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['offers'] });
-    }
-  }
-
-  async function updateDecision(id, decisionStatus) {
-    await fetch('/api/v1/offers', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, decisionStatus }),
-    });
-    queryClient.invalidateQueries({ queryKey: ['offers'] });
-  }
-
-  async function deleteOffer(id) {
-    await fetch(`/api/v1/offers?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    queryClient.invalidateQueries({ queryKey: ['offers'] });
   }
 
   const offers = offersQuery.data || [];
@@ -99,7 +90,9 @@ export default function OffersPage() {
         }
       />
 
-      {offers.length === 0 ? (
+      {offersQuery.isPending || (offersQuery.isError && !offersQuery.data) ? (
+        <JobListStatus query={offersQuery} label="offers" />
+      ) : offers.length === 0 ? (
         <EmptyState
           icon={Award}
           title="No job offers recorded yet"
@@ -131,7 +124,7 @@ export default function OffersPage() {
                   <TableRow key={o.id}>
                     <TableCell>
                       <p className="font-semibold">{o.companyName}</p>
-                      <p className="text-xs text-slate-500">{o.role} • {o.location || 'India'}</p>
+                      <p className="text-xs text-slate-500">{o.role}{o.location ? ` · ${o.location}` : ''}</p>
                     </TableCell>
                     <TableCell className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
                       {formatCurrency(o.fixedSalary, o.currency)}
@@ -147,8 +140,8 @@ export default function OffersPage() {
                     </TableCell>
                     <TableCell className="text-xs">{o.offerExpiryDate ? formatDateTime(o.offerExpiryDate) : '—'}</TableCell>
                     <TableCell>
-                      <Select value={o.decisionStatus} onValueChange={(v) => updateDecision(o.id, v)}>
-                        <SelectTrigger className="h-8 w-32 text-xs"><SelectValue /></SelectTrigger>
+                      <Select value={o.decisionStatus} disabled={offerMutation.isPending} onValueChange={(decisionStatus) => offerMutation.mutate({ method: 'PATCH', body: { id: o.id, decisionStatus } })}>
+                        <SelectTrigger aria-label={`Decision for ${o.companyName}`} className="h-8 w-32 text-xs"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="PENDING">Pending</SelectItem>
                           <SelectItem value="ACCEPTED">Accepted</SelectItem>
@@ -157,7 +150,7 @@ export default function OffersPage() {
                       </Select>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon-sm" onClick={() => deleteOffer(o.id)}>
+                      <Button aria-label={`Remove offer from ${o.companyName}`} variant="ghost" size="icon-sm" disabled={offerMutation.isPending} onClick={() => offerMutation.mutate({ path: `/api/v1/offers?id=${encodeURIComponent(o.id)}`, method: 'DELETE' })}>
                         <Trash2 className="h-4 w-4 text-rose-600" />
                       </Button>
                     </TableCell>
@@ -171,19 +164,26 @@ export default function OffersPage() {
 
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="max-w-lg">
-          <DialogHeader><DialogTitle>Record Private Job Offer</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Record Private Job Offer</DialogTitle>
+            <DialogDescription>Use the same currency for all amounts in this offer.</DialogDescription>
+          </DialogHeader>
           <form onSubmit={saveOffer} className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1"><Label>Company *</Label><Input required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Role *</Label><Input required value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Guaranteed Fixed Salary *</Label><Input required type="number" value={form.fixedSalary} onChange={(e) => setForm({ ...form, fixedSalary: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Annual CTC *</Label><Input required type="number" value={form.annualCtc} onChange={(e) => setForm({ ...form, annualCtc: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Variable Salary</Label><Input type="number" value={form.variableSalary} onChange={(e) => setForm({ ...form, variableSalary: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Joining Bonus</Label><Input type="number" value={form.joiningBonus} onChange={(e) => setForm({ ...form, joiningBonus: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Location</Label><Input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Acceptance Deadline</Label><Input type="date" value={form.offerExpiryDate} onChange={(e) => setForm({ ...form, offerExpiryDate: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-company">Company *</Label><Input id="offer-company" required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-role">Role *</Label><Input id="offer-role" required value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-fixed">Guaranteed Fixed Salary *</Label><Input id="offer-fixed" required type="number" min="0" step="0.01" value={form.fixedSalary} onChange={(e) => setForm({ ...form, fixedSalary: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-ctc">Annual CTC *</Label><Input id="offer-ctc" required type="number" min="0" step="0.01" value={form.annualCtc} onChange={(e) => setForm({ ...form, annualCtc: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-variable">Variable Salary</Label><Input id="offer-variable" type="number" min="0" step="0.01" value={form.variableSalary} onChange={(e) => setForm({ ...form, variableSalary: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-bonus">Joining Bonus</Label><Input id="offer-bonus" type="number" min="0" step="0.01" value={form.joiningBonus} onChange={(e) => setForm({ ...form, joiningBonus: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-equity">Equity / ESOP</Label><Input id="offer-equity" type="number" min="0" step="0.01" value={form.stockOptionsValue} onChange={(e) => setForm({ ...form, stockOptionsValue: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-currency">Currency</Label><Input id="offer-currency" required pattern="[A-Z]{3}" maxLength={3} value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-location">Location</Label><Input id="offer-location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-expiry">Acceptance Deadline</Label><Input id="offer-expiry" type="datetime-local" value={form.offerExpiryDate} onChange={(e) => setForm({ ...form, offerExpiryDate: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-notice">Notice Period (days)</Label><Input id="offer-notice" type="number" min="0" value={form.noticePeriodDays} onChange={(e) => setForm({ ...form, noticePeriodDays: e.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="offer-bond">Bond Terms</Label><Input id="offer-bond" value={form.bondDetails} onChange={(e) => setForm({ ...form, bondDetails: e.target.value })} /></div>
             <DialogFooter className="sm:col-span-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-              <Button type="submit">Save Offer</Button>
+              <Button type="submit" disabled={offerMutation.isPending}>{offerMutation.isPending ? 'Saving…' : 'Save Offer'}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

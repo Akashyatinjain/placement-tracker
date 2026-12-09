@@ -18,6 +18,10 @@ const postActionSchema = z.discriminatedUnion('action', [
       dailyTarget: z.coerce.number().int().min(1).max(30).default(3),
     }),
   }),
+  z.object({
+    action: z.literal('DELETE_PROBLEM'),
+    data: z.object({ problemId: z.string().min(1) }),
+  }),
 ]);
 
 export async function GET(request) {
@@ -119,6 +123,15 @@ export async function POST(request) {
       return apiSuccess(sheet, undefined, 201);
     }
 
+    if (parsed.action === 'DELETE_PROBLEM') {
+      const problem = await prisma.codingProblem.findUnique({ where: { id: parsed.data.problemId } });
+      if (!problem || problem.isCurated || problem.userId !== ctx.user.id) {
+        throw new AppError('DSA problem not accessible', 404, 'NOT_FOUND');
+      }
+      await prisma.codingProblem.delete({ where: { id: problem.id } });
+      return apiSuccess({ id: problem.id, deleted: true });
+    }
+
     if (parsed.action === 'UPDATE_PROGRESS') {
       const { problemId, status, timeSpentMinutes, solutionNotes, isBookmarked, studySheetId, scheduleRevision } =
         parsed.data;
@@ -132,14 +145,17 @@ export async function POST(request) {
         where: { userId_problemId: { userId: ctx.user.id, problemId } },
       });
 
-      const nextInterval =
-        status === 'SOLVED'
-          ? Math.min(30, (prev?.revisionInterval || 1) * 2)
+      const statusChanged = prev ? prev.status !== status : status !== 'TODO';
+      const shouldSchedule = Boolean(scheduleRevision) || (status === 'SOLVED' && prev?.status !== 'SOLVED');
+      const prevInterval = prev?.revisionInterval || 1;
+      const nextInterval = shouldSchedule
+        ? Math.min(30, prevInterval * 2)
+        : status === 'SOLVED'
+          ? prevInterval
           : 1;
-      const nextRevisionDate =
-        status === 'SOLVED' || scheduleRevision
-          ? new Date(Date.now() + nextInterval * 86400000)
-          : prev?.nextRevisionDate || null;
+      const nextRevisionDate = shouldSchedule
+        ? new Date(Date.now() + nextInterval * 86400000)
+        : prev?.nextRevisionDate || null;
 
       const updated = await prisma.problemProgress.upsert({
         where: { userId_problemId: { userId: ctx.user.id, problemId } },
@@ -149,7 +165,7 @@ export async function POST(request) {
           ...(solutionNotes !== undefined ? { solutionNotes } : {}),
           ...(typeof isBookmarked === 'boolean' ? { isBookmarked } : {}),
           ...(studySheetId !== undefined ? { studySheetId: studySheetId || null } : {}),
-          attempts: { increment: 1 },
+          ...(statusChanged ? { attempts: { increment: 1 } } : {}),
           completedAt: status === 'SOLVED' ? prev?.completedAt || new Date() : prev?.completedAt,
           revisionInterval: nextInterval,
           nextRevisionDate,
@@ -162,7 +178,7 @@ export async function POST(request) {
           solutionNotes: solutionNotes || null,
           isBookmarked: Boolean(isBookmarked),
           studySheetId: studySheetId || null,
-          attempts: 1,
+          attempts: status === 'TODO' ? 0 : 1,
           completedAt: status === 'SOLVED' ? new Date() : null,
           revisionInterval: nextInterval,
           nextRevisionDate,

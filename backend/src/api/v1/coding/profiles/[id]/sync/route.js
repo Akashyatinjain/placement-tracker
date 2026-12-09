@@ -23,47 +23,42 @@ export async function POST(request, { params }) {
 
     try {
       const synced = await syncCodeforcesProfile(profile.username);
-      const updated = await prisma.codingProfile.update({
-        where: { id: profile.id },
-        data: {
-          syncStatus: 'CONNECTED',
-          dataOrigin: 'SYNCED',
-          lastSyncedAt: new Date(),
-          lastError: null,
-          profileUrl: synced.profileUrl,
-        },
-      });
-      const stats = await prisma.codingStatistics.upsert({
-        where: { codingProfileId: profile.id },
-        update: {
-          totalSolved: synced.totalSolved,
-          easySolved: synced.easySolved,
-          mediumSolved: synced.mediumSolved,
-          hardSolved: synced.hardSolved,
-          contestRating: synced.contestRating,
-          dataOrigin: 'SYNCED',
-        },
-        create: {
-          codingProfileId: profile.id,
-          totalSolved: synced.totalSolved,
-          easySolved: synced.easySolved,
-          mediumSolved: synced.mediumSolved,
-          hardSolved: synced.hardSolved,
-          contestRating: synced.contestRating,
-          dataOrigin: 'SYNCED',
-        },
-      });
+      const snapshot = {
+        totalSolved: synced.totalSolved,
+        easySolved: synced.easySolved,
+        mediumSolved: synced.mediumSolved,
+        hardSolved: synced.hardSolved,
+        contestRating: synced.contestRating,
+        dataOrigin: 'SYNCED',
+      };
+      const [updated, stats] = await prisma.$transaction([
+        prisma.codingProfile.update({
+          where: { id: profile.id, username: profile.username },
+          data: {
+            syncStatus: 'CONNECTED',
+            dataOrigin: 'SYNCED',
+            lastSyncedAt: new Date(),
+            lastError: null,
+            profileUrl: synced.profileUrl,
+          },
+        }),
+        prisma.codingStatistics.upsert({
+          where: { codingProfileId: profile.id },
+          update: snapshot,
+          create: { ...snapshot, codingProfileId: profile.id },
+        }),
+      ]);
       return apiSuccess({ profile: updated, statistics: stats, synced: true });
     } catch (err) {
-      await prisma.codingProfile.update({
-        where: { id: profile.id },
+      const failure = err instanceof AppError ? err : new AppError('Synchronization failed', 502, 'SYNC_FAILED');
+      await prisma.codingProfile.updateMany({
+        where: { id: profile.id, username: profile.username },
         data: {
           syncStatus: 'SYNC_FAILED',
-          lastError: err.message,
+          lastError: failure.message,
         },
       });
-      if (err instanceof AppError) throw err;
-      throw new AppError('Synchronization failed', 502, 'SYNC_FAILED');
+      throw failure;
     }
   } catch (error) {
     return handleApiError(error);

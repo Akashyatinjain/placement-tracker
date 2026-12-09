@@ -13,6 +13,12 @@ const TURNSTILE_PROTECTED_PATHS = [
   '/api/auth/sign-in/magic-link',
 ];
 
+const EMAIL_DELIVERY_PATHS = new Set([
+  '/api/auth/request-password-reset',
+  '/api/auth/send-verification-email',
+  '/api/auth/sign-in/magic-link',
+]);
+
 const ACCOUNT_SESSION_PATHS = new Set([
   'account-info', 'change-email', 'change-password', 'delete-user', 'delete-user/callback',
   'get-access-token', 'link-social', 'list-accounts', 'list-sessions', 'refresh-token',
@@ -68,6 +74,13 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  const path = new URL(request.url).pathname.replace(/\/$/, '');
+  if (EMAIL_DELIVERY_PATHS.has(path) && !getProviderCapabilities().resend) {
+    return Response.json(
+      { code: 'EMAIL_DELIVERY_UNAVAILABLE', message: 'Email delivery is unavailable in this workspace.' },
+      { status: 503 }
+    );
+  }
   try {
     await requireVerifiedMfaForAccountActions(request);
   } catch (error) {

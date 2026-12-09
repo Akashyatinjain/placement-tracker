@@ -3,6 +3,7 @@ import { computeExplainableJobMatch } from '@placepilot/backend/server/services/
 import { analyzeResumeDocument } from '@placepilot/backend/server/services/resume-analyzer';
 import { parseRecruitmentEmailContent } from '@placepilot/backend/server/services/email-parser';
 import { generateIcsCalendar } from '@placepilot/backend/server/services/reminders';
+import { buildTrackOverviewList, evaluateTrackSkillGap, resolveCareerTrack } from '@placepilot/backend/server/services/roadmap';
 import { formatCurrency, safePercent } from '@placepilot/backend/utils/format';
 
 describe('Analytics, Matching, Resume Scoring & Calendar Helpers', () => {
@@ -76,5 +77,19 @@ describe('Analytics, Matching, Resume Scoring & Calendar Helpers', () => {
     expect(ics).toContain('BEGIN:VCALENDAR');
     expect(ics).toContain('SUMMARY:Atlassian Technical Interview');
     expect(ics).toContain('END:VCALENDAR');
+  });
+
+  it('evaluates slash-delimited track skill gaps and track readiness overview accurately', () => {
+    const sde = resolveCareerTrack('SDE');
+    const gap = evaluateTrackSkillGap(sde, ['Java', 'DSA', 'Git']);
+    expect(gap.currentSkills).toEqual(['DSA', 'Java/C++/Python', 'Git']);
+    expect(gap.missingSkills).toEqual(['OOP', 'OS', 'DBMS', 'Computer Networks', 'System Design']);
+    expect(gap.readinessPercent).toBe(38);
+
+    const overview = buildTrackOverviewList(new Set(['react', 'javascript', 'next.js']));
+    expect(overview.length).toBe(11);
+    const fe = overview.find((t) => t.id === 'FRONTEND_DEVELOPER');
+    expect(fe.readinessPercent).toBeGreaterThan(0);
+    expect(fe.interviewTopics.length).toBeGreaterThan(0);
   });
 });

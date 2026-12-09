@@ -11,7 +11,12 @@ import {
 import { computeAnalyticsOverview } from '@placepilot/backend/server/services/analytics';
 import { scheduleEventReminders, processDueReminders } from '@placepilot/backend/server/services/reminders';
 import { dispatchNotification } from '@placepilot/backend/server/services/notifications';
-import { generateCareerRoadmap } from '@placepilot/backend/server/services/roadmap';
+import {
+  addCustomRoadmapMilestone,
+  generateCareerRoadmap,
+  syncMilestoneToTasks,
+  updateCareerRoadmapPlan,
+} from '@placepilot/backend/server/services/roadmap';
 
 describe('Database & Service Integration Tests (placepilot_test)', () => {
   const userAId = `int-user-a-${Date.now()}`;
@@ -113,14 +118,72 @@ describe('Database & Service Integration Tests (placepilot_test)', () => {
     expect(count).toBe(1);
   });
 
-  it('generates persisted 30-day career roadmap milestones', async () => {
-    const roadmap = await generateCareerRoadmap({
+  it('generates persisted career roadmap, rescales pace, syncs tasks idempotently, and enforces ownership', async () => {
+    await prisma.userSkill.createMany({
+      data: [
+        { userId: userAId, name: 'Node.js', category: 'Technical', proficiency: 4 },
+        { userId: userAId, name: 'PostgreSQL', category: 'Technical', proficiency: 4 },
+      ],
+      skipDuplicates: true,
+    });
+
+    const firstRoadmap = await generateCareerRoadmap({
       userId: userAId,
       targetRole: 'BACKEND_DEVELOPER',
       durationDays: 30,
       hoursPerWeek: 12,
     });
-    expect(roadmap.milestones.length).toBe(4);
+    expect(firstRoadmap.milestones.length).toBe(4);
+    expect(firstRoadmap.isActive).toBe(true);
+    expect(firstRoadmap.currentSkills).toEqual(['Node.js', 'PostgreSQL']);
+
+    const secondRoadmap = await generateCareerRoadmap({
+      userId: userAId,
+      targetRole: 'FULLSTACK_DEVELOPER',
+      durationDays: 60,
+      hoursPerWeek: 15,
+    });
+    expect(secondRoadmap.milestones.length).toBe(8);
+    expect(secondRoadmap.isActive).toBe(true);
+
+    const refreshedFirst = await prisma.careerRoadmap.findUnique({ where: { id: firstRoadmap.id } });
+    expect(refreshedFirst.isActive).toBe(false);
+
+    // Ownership check on roadmap modification
+    await expect(
+      updateCareerRoadmapPlan({ userId: userBId, roadmapId: secondRoadmap.id, hoursPerWeek: 24 })
+    ).rejects.toThrow();
+
+    // Rescale pace and verify incomplete milestones adapt
+    const adjusted = await updateCareerRoadmapPlan({
+      userId: userAId,
+      roadmapId: secondRoadmap.id,
+      hoursPerWeek: 24,
+      refreshSkillGap: true,
+    });
+    expect(adjusted.hoursPerWeek).toBe(24);
+    expect(adjusted.milestones[0].dsaGoal).toContain('8');
+
+    // Add custom milestone and idempotently sync tasks
+    const customMs = await addCustomRoadmapMilestone({
+      userId: userAId,
+      roadmapId: secondRoadmap.id,
+      input: {
+        weekNumber: 9,
+        title: 'Production Reliability & Load Testing',
+        description: 'Run k6 benchmarks and trace slow queries',
+        topics: ['Observability', 'SQL EXPLAIN'],
+        projects: ['Publish benchmark report'],
+        dsaGoal: 'Solve 4 heap & graph drills',
+      },
+    });
+    expect(customMs.weekNumber).toBe(9);
+
+    const firstSync = await syncMilestoneToTasks({ userId: userAId, milestoneId: customMs.id });
+    const repeatSync = await syncMilestoneToTasks({ userId: userAId, milestoneId: customMs.id });
+    expect(firstSync.createdCount).toBe(2);
+    expect(repeatSync.createdCount).toBe(0);
+    expect(repeatSync.alreadySyncedCount).toBe(2);
   });
 
   it('registers user via Better Auth handler and enforces non-admin role', async () => {

@@ -36,6 +36,7 @@ const OPENAPI_SPEC = {
     '/applications/export': { get: { summary: 'Export applications as sanitized CSV', tags: ['Applications'] } },
     '/applications/import': { post: { summary: 'Import applications from structured JSON/CSV rows', tags: ['Applications'] } },
     '/opportunities': { get: { summary: 'Discover opportunities with filters and match scores', tags: ['Opportunities'] } },
+    '/opportunities/live': { get: { summary: 'Search current openings from public employer job boards', tags: ['Opportunities'] } },
     '/opportunities/import': { post: { summary: 'Import or manually save a job opportunity with SSRF URL verification', tags: ['Opportunities'] } },
     '/opportunities/{id}/match': { post: { summary: 'Compute explainable skill & preference alignment for opportunity', tags: ['Opportunities'] } },
     '/interviews': {
@@ -58,7 +59,7 @@ const OPENAPI_SPEC = {
     },
     '/dsa': {
       get: { summary: 'List curated & personal DSA problems, study sheets, and spaced repetition due items', tags: ['DSA'] },
-      post: { summary: 'Create personal DSA problem, study sheet, or update problem progress', tags: ['DSA'] },
+      post: { summary: 'Create/delete personal DSA problems, create study sheets, or update problem progress', tags: ['DSA'] },
     },
     '/resumes': {
       get: { summary: 'List user resumes, versions, and analyses', tags: ['Resumes'] },
@@ -76,9 +77,10 @@ const OPENAPI_SPEC = {
     },
     '/ai/mock-interview': { post: { summary: 'Start or evaluate a role-based AI mock interview', tags: ['AI'] } },
     '/ai/career-roadmap': {
-      get: { summary: 'List generated career roadmaps', tags: ['AI'] },
-      post: { summary: 'Generate 30/60/90-day personalized career roadmap', tags: ['AI'] },
-      patch: { summary: 'Update roadmap milestone completion or hours', tags: ['AI'] },
+      get: { summary: 'List generated career roadmaps and live skill readiness across tracks', tags: ['AI'] },
+      post: { summary: 'Generate 30/60/90-day roadmap, add custom milestone, or sync week to tasks', tags: ['AI'] },
+      patch: { summary: 'Update milestone completion/content, adjust hours/week, or refresh skill gap', tags: ['AI'] },
+      delete: { summary: 'Delete an owned career roadmap or milestone', tags: ['AI'] },
     },
     '/ai/job-match': { post: { summary: 'Analyze profile or resume fit against a pasted job description', tags: ['AI'] } },
     '/integrations': { get: { summary: 'List integration statuses across GitHub, LinkedIn, Google, Microsoft', tags: ['Integrations'] } },

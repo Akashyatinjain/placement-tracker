@@ -10,7 +10,7 @@ import { INTERVIEW_QUESTION_CATEGORIES } from '@placepilot/backend/constants';
 
 const answerPatchSchema = z.object({
   questionId: z.string().min(1),
-  answerText: z.string().max(10000).default(''),
+  answerText: z.string().max(10000).optional(),
   isBookmarked: z.boolean().optional(),
   confidence: z.coerce.number().int().min(1).max(5).optional(),
 });
@@ -20,33 +20,38 @@ export async function GET(request) {
     const ctx = await requireApiSession(request, { ratePrefix: 'interviews-read' });
     const url = new URL(request.url);
     const category = url.searchParams.get('category') || '';
+    const section = z.enum(['tracker', 'questions', 'mock']).nullable().parse(url.searchParams.get('section'));
 
-    const [interviews, questions, myAnswers, mockInterviews] = await Promise.all([
-      prisma.interview.findMany({
+    const [interviews, questions, mockInterviews] = await Promise.all([
+      (!section || section === 'tracker') ? prisma.interview.findMany({
         where: { userId: ctx.user.id },
         orderBy: { scheduledAt: 'asc' },
-        include: {
+        include: section ? undefined : {
           application: { select: { id: true, companyName: true, jobTitle: true, userId: true } },
           rounds: { orderBy: { roundOrder: 'asc' } },
         },
-      }),
-      prisma.interviewQuestion.findMany({
+      }) : [],
+      (!section || section === 'questions') ? prisma.interviewQuestion.findMany({
         where: category ? { category } : {},
         orderBy: [{ category: 'asc' }, { difficulty: 'asc' }],
-      }),
-      prisma.interviewAnswer.findMany({ where: { userId: ctx.user.id } }),
-      prisma.mockInterview.findMany({
+        include: { answers: { where: { userId: ctx.user.id } } },
+      }) : [],
+      (!section || section === 'mock') ? prisma.mockInterview.findMany({
         where: { userId: ctx.user.id },
         orderBy: { createdAt: 'desc' },
         take: 15,
-      }),
+      }) : [],
     ]);
 
-    const answerMap = new Map(myAnswers.map((a) => [a.questionId, a]));
-    const questionBank = questions.map((q) => ({
-      ...q,
-      userAnswer: answerMap.get(q.id) || null,
+    const questionBank = questions.map(({ answers, ...question }) => ({
+      ...question,
+      userAnswer: answers[0] || null,
     }));
+    if (section === 'tracker') {
+      return apiSuccess({ interviews: interviews.map(({ applicationId: _applicationId, ...interview }) => interview) });
+    }
+    if (section === 'questions') return apiSuccess({ questionBank, categories: INTERVIEW_QUESTION_CATEGORIES });
+    if (section === 'mock') return apiSuccess({ mockInterviews });
 
     return apiSuccess({
       interviews: interviews.map(({ application, ...interview }) => ({
@@ -127,7 +132,7 @@ export async function PATCH(request) {
       create: {
         userId: ctx.user.id,
         questionId: body.questionId,
-        answerText: body.answerText,
+        answerText: body.answerText ?? '',
         isBookmarked: Boolean(body.isBookmarked),
         confidence: body.confidence ?? null,
       },

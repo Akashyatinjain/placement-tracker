@@ -118,7 +118,9 @@ export default async function MarketingLandingPage() {
                   </Link>
                 </Button>
                 <Button size="lg" variant="outline" asChild>
-                  <Link href="/sign-in">Explore Demo Workspace</Link>
+                  <Link href={sessionCtx ? '/opportunities' : '/sign-in'}>
+                    {sessionCtx ? 'Find Live Openings' : 'Sign In'}
+                  </Link>
                 </Button>
               </div>
 
@@ -142,9 +144,6 @@ export default async function MarketingLandingPage() {
                     <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Workspace Preview</p>
                     <p className="font-display text-base font-semibold">Placement Readiness Overview</p>
                   </div>
-                  <span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                    Real-Time Sync
-                  </span>
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-3">

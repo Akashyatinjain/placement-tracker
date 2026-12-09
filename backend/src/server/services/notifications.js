@@ -10,16 +10,16 @@ export async function dispatchNotification({
   body,
   linkUrl = null,
   dedupeKey = null,
-}) {
+}, { db = prisma, sendEmail = true } = {}) {
   if (!userId || !category) return null;
   const path = sanitizeRedirectPath(linkUrl, null);
 
   if (dedupeKey) {
-    const existing = await prisma.notification.findUnique({ where: { dedupeKey } });
+    const existing = await db.notification.findUnique({ where: { dedupeKey } });
     if (existing) return existing;
   }
 
-  const pref = await prisma.notificationPreference.findUnique({
+  const pref = await db.notificationPreference.findUnique({
     where: { userId_category: { userId, category } },
   });
 
@@ -28,7 +28,7 @@ export async function dispatchNotification({
 
   let notification = null;
   if (inAppEnabled) {
-    notification = await prisma.notification.create({
+    notification = await db.notification.create({
       data: {
         userId,
         category,
@@ -41,11 +41,11 @@ export async function dispatchNotification({
       if (dedupeKey && error.code === 'P2002') return null;
       throw error;
     });
-    if (!notification) return prisma.notification.findUnique({ where: { dedupeKey } });
+    if (!notification) return db.notification.findUnique({ where: { dedupeKey } });
   }
 
-  if (emailEnabled) {
-    const user = await prisma.user.findUnique({
+  if (sendEmail && emailEnabled) {
+    const user = await db.user.findUnique({
       where: { id: userId },
       select: { email: true, name: true },
     });

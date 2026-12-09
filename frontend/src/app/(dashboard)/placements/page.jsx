@@ -1,6 +1,7 @@
 'use client';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertCircle, CheckCircle2, GraduationCap, XCircle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,34 +9,25 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
+import { JobListStatus } from '@/features/jobs/job-list-status';
+import { placementQuery, requestJobData } from '@/features/jobs/job-queries';
 import { formatDateTime } from '@placepilot/backend/utils/format';
 
 export default function CampusPlacementsPage() {
   const queryClient = useQueryClient();
 
-  const drivesQuery = useQuery({
-    queryKey: ['campus-placements'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/placements');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data;
-    },
-  });
-
-  async function registerForDrive(driveId) {
-    const res = await fetch('/api/v1/placements', {
+  const drivesQuery = useQuery(placementQuery());
+  const registration = useMutation({
+    mutationFn: (driveId) => requestJobData('/api/v1/placements', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'REGISTER', driveId }),
-    });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      toast.error(json?.error?.message || 'Registration failed');
-      return;
-    }
-    toast.success('Successfully registered for campus placement drive');
-    queryClient.invalidateQueries({ queryKey: ['campus-placements'] });
-  }
+      body: { action: 'REGISTER', driveId },
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: placementQuery().queryKey });
+      toast.success('Registered for the campus placement drive');
+    },
+    onError: (error) => toast.error(error.message),
+  });
 
   const memberships = drivesQuery.data?.memberships || [];
   const drives = drivesQuery.data?.drives || [];
@@ -48,11 +40,14 @@ export default function CampusPlacementsPage() {
         breadcrumbs={[{ label: 'Dashboard', href: '/dashboard' }, { label: 'Campus Placements' }]}
       />
 
-      {memberships.length === 0 ? (
+      {drivesQuery.isPending || (drivesQuery.isError && !drivesQuery.data) ? (
+        <JobListStatus query={drivesQuery} label="campus placements" />
+      ) : memberships.length === 0 && drives.length === 0 ? (
         <EmptyState
           icon={GraduationCap}
           title="No verified institution linked"
-          description="Select your institution code during Onboarding (e.g. NITBLR) or ask your placement coordinator to authorize your membership."
+          description="Select your institution in your profile. Your placement coordinator can approve your membership."
+          action={<Button size="sm" asChild><Link href="/onboarding">Update institution</Link></Button>}
         />
       ) : drives.length === 0 ? (
         <EmptyState
@@ -116,14 +111,16 @@ export default function CampusPlacementsPage() {
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-slate-500">{drive._count?.registrations || 0} student(s) registered</span>
                     {reg ? (
-                      <Badge variant="default">Registered ({reg.status})</Badge>
+                      <Badge variant="default">Registration: {reg.status}</Badge>
+                    ) : !drive.registrationOpen ? (
+                      <Badge variant="secondary">Registration closed</Badge>
                     ) : (
                       <Button
                         size="sm"
-                        disabled={el.status !== 'ELIGIBLE'}
-                        onClick={() => registerForDrive(drive.id)}
+                        disabled={el.status !== 'ELIGIBLE' || registration.isPending}
+                        onClick={() => registration.mutate(drive.id)}
                       >
-                        Register for Drive
+                        {registration.isPending && registration.variables === drive.id ? 'Registering…' : 'Register for Drive'}
                       </Button>
                     )}
                   </div>

@@ -25,7 +25,7 @@ export default function MockInterviewsPage() {
   const historyQuery = useQuery({
     queryKey: ['mock-history'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/interviews');
+      const res = await fetch('/api/v1/interviews?section=mock');
       if (!res.ok) return [];
       return (await res.json()).data?.mockInterviews || [];
     },

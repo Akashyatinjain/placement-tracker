@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDispatch, useSelector, useStore } from 'react-redux';
+import { toast } from 'sonner';
 import {
   Award,
   BarChart3,
@@ -40,7 +42,9 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
-import { useUiStore } from '@/stores/ui-store';
+import { setCommandPaletteOpen, setMobileMenuOpen, toggleSidebar } from '@/stores/workspace-store';
+import { WorkspaceProvider } from '@/components/layout/workspace-provider';
+import { jobQueryForRoute } from '@/features/jobs/job-queries';
 import { authClient } from '@/lib/auth-client';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -110,6 +114,15 @@ const NAV_GROUPS = [
 ];
 
 function SidebarNavList({ roleGroups, pathname, compact = false, onNavigate }) {
+  const queryClient = useQueryClient();
+  const store = useStore();
+
+  function prefetchJobs(path) {
+    if (path === pathname) return;
+    const query = jobQueryForRoute(path, store.getState().workspace);
+    if (query) void queryClient.prefetchQuery(query);
+  }
+
   return (
     <nav aria-label="Main navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
       {roleGroups.map((group) => (
@@ -133,6 +146,8 @@ function SidebarNavList({ roleGroups, pathname, compact = false, onNavigate }) {
               <Link
                 key={item.href}
                 href={item.href}
+                onMouseEnter={() => prefetchJobs(item.href)}
+                onFocus={() => prefetchJobs(item.href)}
                 onClick={onNavigate}
                 title={compact ? item.label : undefined}
                 className={cn(
@@ -155,26 +170,34 @@ function SidebarNavList({ roleGroups, pathname, compact = false, onNavigate }) {
 }
 
 export function AppShell({ user, children }) {
+  return (
+    <WorkspaceProvider key={user.id}>
+      <WorkspaceShell user={user}>{children}</WorkspaceShell>
+    </WorkspaceProvider>
+  );
+}
+
+function WorkspaceShell({ user, children }) {
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
-  const collapsed = useUiStore((s) => s.sidebarCollapsed);
-  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
-  const mobileOpen = useUiStore((s) => s.mobileMenuOpen);
-  const setMobileOpen = useUiStore((s) => s.setMobileMenuOpen);
-  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const dispatch = useDispatch();
+  const collapsed = useSelector((state) => state.workspace.sidebarCollapsed);
+  const mobileOpen = useSelector((state) => state.workspace.mobileMenuOpen);
   const [signingOut, setSigningOut] = useState(false);
 
   const notifQuery = useQuery({
-    queryKey: ['notifications-bell'],
+    queryKey: ['notifications'],
     queryFn: async () => {
       const res = await fetch('/api/v1/notifications');
-      if (!res.ok) return { items: [], unreadCount: 0 };
+      if (!res.ok) throw new Error('Could not load notifications');
       const json = await res.json();
       return json.data || { items: [], unreadCount: 0 };
     },
     staleTime: 30000,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
   });
 
   const unreadCount = notifQuery.data?.unreadCount || 0;
@@ -192,19 +215,31 @@ export function AppShell({ user, children }) {
   }
 
   async function markAllNotificationsRead() {
-    await fetch('/api/v1/notifications', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'MARK_ALL_READ' }),
-    });
-    queryClient.invalidateQueries({ queryKey: ['notifications-bell'] });
+    try {
+      const res = await fetch('/api/v1/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'MARK_ALL_READ' }),
+      });
+      if (!res.ok) throw new Error();
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    } catch {
+      toast.error('Could not mark notifications as read');
+    }
   }
 
   async function handleSignOut() {
     setSigningOut(true);
-    await authClient.signOut();
-    router.push('/sign-in');
-    router.refresh();
+    try {
+      const result = await authClient.signOut();
+      if (result.error) throw new Error();
+      queryClient.clear();
+      router.replace('/sign-in');
+      router.refresh();
+    } catch {
+      setSigningOut(false);
+      toast.error('Could not sign out. Please try again.');
+    }
   }
 
   const initials = (user?.name || user?.email || 'U')
@@ -238,7 +273,7 @@ export function AppShell({ user, children }) {
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={toggleSidebar}
+              onClick={() => dispatch(toggleSidebar())}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
@@ -250,11 +285,11 @@ export function AppShell({ user, children }) {
 
       {mobileOpen ? (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-slate-950/50" onClick={() => setMobileOpen(false)} />
+          <div className="fixed inset-0 bg-slate-950/50" onClick={() => dispatch(setMobileMenuOpen(false))} />
           <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
             <div className="flex h-15 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
               <span className="font-display text-base font-bold">PlacePilot AI</span>
-              <Button variant="ghost" size="icon-sm" onClick={() => setMobileOpen(false)} aria-label="Close navigation">
+              <Button variant="ghost" size="icon-sm" onClick={() => dispatch(setMobileMenuOpen(false))} aria-label="Close navigation">
                 <X className="h-4 w-4" />
               </Button>
             </div>
@@ -262,7 +297,7 @@ export function AppShell({ user, children }) {
               roleGroups={roleGroups}
               pathname={pathname}
               compact={false}
-              onNavigate={() => setMobileOpen(false)}
+              onNavigate={() => dispatch(setMobileMenuOpen(false))}
             />
           </aside>
         </div>
@@ -275,7 +310,7 @@ export function AppShell({ user, children }) {
               variant="ghost"
               size="icon-sm"
               className="lg:hidden"
-              onClick={() => setMobileOpen(true)}
+              onClick={() => dispatch(setMobileMenuOpen(true))}
               aria-label="Open navigation menu"
             >
               <Menu className="h-5 w-5" />
@@ -283,7 +318,7 @@ export function AppShell({ user, children }) {
 
             <button
               type="button"
-              onClick={() => setCommandPaletteOpen(true)}
+              onClick={() => dispatch(setCommandPaletteOpen(true))}
               className="flex h-9 w-48 items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-500 transition-colors hover:border-slate-300 hover:bg-white dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 sm:w-64"
             >
               <span className="flex items-center gap-2">
@@ -336,7 +371,9 @@ export function AppShell({ user, children }) {
                   ) : null}
                 </div>
                 <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
-                  {recentNotifs.length === 0 ? (
+                  {notifQuery.isError ? (
+                    <p role="status" className="p-4 text-center text-xs text-rose-600">Could not load notifications.</p>
+                  ) : recentNotifs.length === 0 ? (
                     <p className="p-4 text-center text-xs text-slate-500">All caught up! No notifications yet.</p>
                   ) : (
                     recentNotifs.map((n) => (

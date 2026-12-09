@@ -17,7 +17,9 @@ export default function NotificationsPage() {
   const queryClient = useQueryClient();
 
   const notifQuery = useQuery({
-    queryKey: ['notifications-page'],
+    queryKey: ['notifications'],
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const res = await fetch('/api/v1/notifications');
       if (!res.ok) throw new Error('Failed');
@@ -25,51 +27,48 @@ export default function NotificationsPage() {
     },
   });
 
-  async function markAllRead() {
-    await fetch('/api/v1/notifications', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'MARK_ALL_READ' }),
-    });
-    toast.success('All notifications marked as read');
-    queryClient.invalidateQueries({ queryKey: ['notifications-page'] });
-    queryClient.invalidateQueries({ queryKey: ['notifications-bell'] });
+  async function updateNotifications(body) {
+    try {
+      const response = await fetch('/api/v1/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error();
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      return true;
+    } catch {
+      toast.error('Could not update notifications');
+      return false;
+    }
   }
 
-  async function markRead(id) {
-    await fetch('/api/v1/notifications', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'MARK_READ', notificationId: id }),
-    });
-    queryClient.invalidateQueries({ queryKey: ['notifications-page'] });
-    queryClient.invalidateQueries({ queryKey: ['notifications-bell'] });
+  async function markAllRead() {
+    if (await updateNotifications({ action: 'MARK_ALL_READ' })) {
+      toast.success('All notifications marked as read');
+    }
   }
 
   async function deleteNotif(id) {
-    await fetch(`/api/v1/notifications?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    queryClient.invalidateQueries({ queryKey: ['notifications-page'] });
+    try {
+      const response = await fetch(`/api/v1/notifications?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error();
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    } catch {
+      toast.error('Could not delete the notification');
+    }
   }
 
-  async function togglePref(pref, field, val) {
-    await fetch('/api/v1/notifications', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'UPDATE_PREFERENCES',
-        preferences: [{
-          category: pref.category,
-          inAppEnabled: field === 'inAppEnabled' ? val : pref.inAppEnabled,
-          emailEnabled: field === 'emailEnabled' ? val : pref.emailEnabled,
-          pushEnabled: field === 'pushEnabled' ? val : pref.pushEnabled,
-        }],
-      }),
+  function togglePref(pref, field, val) {
+    return updateNotifications({
+      action: 'UPDATE_PREFERENCES',
+      preferences: [{ ...pref, [field]: val }],
     });
-    queryClient.invalidateQueries({ queryKey: ['notifications-page'] });
   }
 
   const items = notifQuery.data?.items || [];
   const preferences = notifQuery.data?.preferences || [];
+  const delivery = notifQuery.data?.delivery;
 
   return (
     <div className="space-y-6">
@@ -84,6 +83,15 @@ export default function NotificationsPage() {
         }
       />
 
+      {notifQuery.isError ? (
+        <div role="alert" className="flex items-center justify-between gap-3 text-sm text-rose-600">
+          <p>Could not refresh notifications.</p>
+          <Button variant="outline" size="sm" onClick={() => notifQuery.refetch()}>Retry</Button>
+        </div>
+      ) : null}
+      {delivery && !delivery.backgroundReminders ? (
+        <p className="text-sm text-slate-600 dark:text-slate-400">Due reminders appear automatically while your workspace is open.</p>
+      ) : null}
       <Tabs defaultValue="history">
         <TabsList>
           <TabsTrigger value="history">Notification History ({items.length})</TabsTrigger>
@@ -91,7 +99,8 @@ export default function NotificationsPage() {
         </TabsList>
 
         <TabsContent value="history" className="space-y-3">
-          {items.length === 0 ? (
+          {notifQuery.isLoading ? <p role="status">Loading notifications…</p> : null}
+          {!notifQuery.isLoading && !notifQuery.isError && items.length === 0 ? (
             <EmptyState icon={Bell} title="No notifications yet" description="Reminders and security alerts will appear here." />
           ) : (
             items.map((n) => (
@@ -108,7 +117,7 @@ export default function NotificationsPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     {n.linkUrl ? (
-                      <Button variant="outline" size="sm" asChild onClick={() => markRead(n.id)}>
+                      <Button variant="outline" size="sm" asChild onClick={() => updateNotifications({ action: 'MARK_READ', notificationId: n.id })}>
                         <Link href={n.linkUrl}>Open</Link>
                       </Button>
                     ) : null}
@@ -126,7 +135,9 @@ export default function NotificationsPage() {
           <Card>
             <CardHeader>
               <CardTitle>Per-Category Delivery Channels</CardTitle>
-              <CardDescription>Choose where PlacePilot AI delivers each alert category</CardDescription>
+              <CardDescription>
+                {delivery?.email ? 'Choose where PlacePilot AI delivers each alert category.' : 'In-app delivery is available. Email delivery requires a configured mail provider.'}
+              </CardDescription>
             </CardHeader>
             <CardContent className="divide-y divide-slate-200 dark:divide-slate-800">
               {preferences.map((pref) => (
@@ -138,7 +149,7 @@ export default function NotificationsPage() {
                       In-App
                     </label>
                     <label className="flex items-center gap-2">
-                      <Switch checked={pref.emailEnabled} onCheckedChange={(v) => togglePref(pref, 'emailEnabled', v)} />
+                      <Switch checked={Boolean(delivery?.email && pref.emailEnabled)} disabled={!delivery?.email} onCheckedChange={(v) => togglePref(pref, 'emailEnabled', v)} />
                       Email
                     </label>
                   </div>

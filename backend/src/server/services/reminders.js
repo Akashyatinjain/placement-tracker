@@ -7,6 +7,10 @@ const OFFSET_MS = {
   '1d': 24 * 60 * 60 * 1000,
   '1h': 60 * 60 * 1000,
 };
+const reminderCategories = new Map([
+  ['DEADLINE', 'APPLICATION_DEADLINE'],
+  ['ASSESSMENT', 'ASSESSMENT_REMINDER'],
+]);
 
 export async function scheduleEventReminders({
   userId,
@@ -74,32 +78,43 @@ export async function syncSourceCalendarEvent(db, { userId, sourceEntityType, so
   }
 }
 
-export async function processDueReminders(now = new Date()) {
+export async function processDueReminders(now = new Date(), { userId } = {}) {
   const due = await prisma.reminder.findMany({
     where: {
+      ...(userId ? { userId } : {}),
       status: 'SCHEDULED',
       scheduledFor: { lte: now },
     },
-    take: 100,
+    include: { calendarEvent: { select: { eventType: true } } },
+    orderBy: { scheduledFor: 'asc' },
+    take: userId ? 25 : 100,
   });
 
   let processed = 0;
   for (const rem of due) {
-    const claimed = await prisma.reminder.updateMany({
-      where: { id: rem.id, status: 'SCHEDULED' },
-      data: { status: 'SENT', sentAt: new Date() },
-    });
-    if (claimed.count === 0) continue;
+    const category = reminderCategories.get(rem.calendarEvent?.eventType) ?? 'INTERVIEW_REMINDER';
 
-    await dispatchNotification({
-      userId: rem.userId,
-      category: 'INTERVIEW_REMINDER',
-      title: rem.title,
-      body: rem.message,
-      linkUrl: '/calendar',
-      dedupeKey: `notif:${rem.dedupeKey}`,
-    });
-    processed += 1;
+    async function deliver(db, sendEmail) {
+      const claimed = await db.reminder.updateMany({
+        where: { id: rem.id, status: 'SCHEDULED' },
+        data: { status: 'SENT', sentAt: now },
+      });
+      if (!claimed.count) return false;
+      await dispatchNotification({
+        userId: rem.userId,
+        category,
+        title: rem.title,
+        body: rem.message,
+        linkUrl: '/calendar',
+        dedupeKey: `notif:${rem.dedupeKey}`,
+      }, { db, sendEmail });
+      return true;
+    }
+
+    const delivered = userId
+      ? await prisma.$transaction((db) => deliver(db, false))
+      : await deliver(prisma, true);
+    if (delivered) processed += 1;
   }
   return { scanned: due.length, processed };
 }

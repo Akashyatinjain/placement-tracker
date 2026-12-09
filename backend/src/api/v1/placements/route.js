@@ -82,8 +82,10 @@ export async function GET(request) {
     ]);
 
     const regMap = new Map(myRegistrations.map((r) => [r.driveId, r]));
+    const now = new Date();
     const enrichedDrives = drives.map((d) => ({
       ...d,
+      registrationOpen: d.isPublished && d.registrationDeadline > now,
       eligibility: evaluateDriveEligibility(d, studentProfile),
       myRegistration: regMap.get(d.id) || null,
     }));

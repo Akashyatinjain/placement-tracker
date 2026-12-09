@@ -13,6 +13,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/components/shared/page-header';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { APPLICATION_STATUS_META, APPLICATION_STATUSES } from '@placepilot/backend/constants';
 
 const STATUS_BADGE = {
   CONNECTED: { variant: 'success', label: 'Connected' },
@@ -32,6 +34,8 @@ export default function IntegrationsPage() {
 
   const [emailInput, setEmailInput] = useState({ subject: '', sender: '', body: '' });
   const [parsedEmail, setParsedEmail] = useState(null);
+  const [emailApplication, setEmailApplication] = useState({ companyName: '', jobTitle: '', status: 'APPLIED' });
+  const [savingEmail, setSavingEmail] = useState(false);
 
   const intQuery = useQuery({
     queryKey: ['integrations'],
@@ -78,31 +82,47 @@ export default function IntegrationsPage() {
     const json = await res.json();
     if (res.ok && json.success) {
       setParsedEmail(json.data);
+      setEmailApplication({
+        companyName: json.data.suggestedCompany || '',
+        jobTitle: '',
+        status: json.data.suggestedStatus,
+      });
       toast.success('Email analyzed — review before confirming');
     } else {
       toast.error(json?.error?.message || 'Unable to parse email');
     }
   }
 
-  async function confirmEmailApplication() {
+  async function confirmEmailApplication(event) {
+    event.preventDefault();
     if (!parsedEmail) return;
-    const res = await fetch('/api/v1/email-import', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'CONFIRM_CREATE',
-        subject: emailInput.subject,
-        body: emailInput.body,
-        companyName: parsedEmail.suggestedCompany || 'Imported Company',
-        jobTitle: 'Placement Opportunity',
-        status: parsedEmail.suggestedStatus,
-      }),
-    });
-    if (res.ok) {
+    setSavingEmail(true);
+    try {
+      const response = await fetch('/api/v1/email-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...emailInput, ...emailApplication, action: 'CONFIRM_CREATE' }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        toast.error(result.error?.details?.[0]?.message || result.error?.message || 'Could not save the application');
+        return;
+      }
       toast.success('Application created from confirmed email update');
       setParsedEmail(null);
       setEmailInput({ subject: '', sender: '', body: '' });
+      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
+    } catch {
+      toast.error('Could not save the application');
+    } finally {
+      setSavingEmail(false);
     }
+  }
+
+  function updateEmailInput(field, value) {
+    setEmailInput((current) => ({ ...current, [field]: value }));
+    setParsedEmail(null);
   }
 
   return (
@@ -206,15 +226,15 @@ export default function IntegrationsPage() {
           <form onSubmit={parseEmail} className="space-y-3">
             <div className="space-y-1">
               <Label htmlFor="em-subj">Email Subject</Label>
-              <Input id="em-subj" placeholder="Technical Interview Invitation at Atlassian" value={emailInput.subject} onChange={(e) => setEmailInput({ ...emailInput, subject: e.target.value })} />
+              <Input id="em-subj" placeholder="Interview invitation" value={emailInput.subject} onChange={(e) => updateEmailInput('subject', e.target.value)} />
             </div>
             <div className="space-y-1">
               <Label htmlFor="em-from">Sender Address (Optional)</Label>
-              <Input id="em-from" placeholder="recruiting@company.com" value={emailInput.sender} onChange={(e) => setEmailInput({ ...emailInput, sender: e.target.value })} />
+              <Input id="em-from" placeholder="recruiting@company.com" value={emailInput.sender} onChange={(e) => updateEmailInput('sender', e.target.value)} />
             </div>
             <div className="space-y-1">
               <Label htmlFor="em-body">Email Content *</Label>
-              <Textarea id="em-body" required rows={4} placeholder="Paste recruitment email body..." value={emailInput.body} onChange={(e) => setEmailInput({ ...emailInput, body: e.target.value })} />
+              <Textarea id="em-body" required rows={4} placeholder="Paste recruitment email body..." value={emailInput.body} onChange={(e) => updateEmailInput('body', e.target.value)} />
             </div>
             <Button type="submit" size="sm">Extract & Preview Proposal</Button>
           </form>
@@ -223,22 +243,40 @@ export default function IntegrationsPage() {
             {!parsedEmail ? (
               <p className="text-xs text-slate-500">Parsed company, detected status (Applied / OA / Interview / Offer / Rejection), and meeting links will appear here for confirmation.</p>
             ) : (
-              <div className="space-y-3 text-sm">
+              <form onSubmit={confirmEmailApplication} className="space-y-3 text-sm">
                 <div className="flex items-center justify-between">
                   <Badge>{parsedEmail.detectedCategory}</Badge>
                   <Badge variant="purple">Suggested: {parsedEmail.suggestedStatus}</Badge>
                 </div>
-                <p><strong>Company:</strong> {parsedEmail.suggestedCompany || 'Not detected'}</p>
+                <div className="space-y-1">
+                  <Label htmlFor="email-company">Company</Label>
+                  <Input id="email-company" required maxLength={140} value={emailApplication.companyName} onChange={(e) => setEmailApplication({ ...emailApplication, companyName: e.target.value })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="email-job-title">Job title</Label>
+                  <Input id="email-job-title" required maxLength={160} value={emailApplication.jobTitle} onChange={(e) => setEmailApplication({ ...emailApplication, jobTitle: e.target.value })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="email-job-status">Application status</Label>
+                  <Select value={emailApplication.status} onValueChange={(status) => setEmailApplication({ ...emailApplication, status })}>
+                    <SelectTrigger id="email-job-status"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {APPLICATION_STATUSES.map((status) => (
+                        <SelectItem key={status} value={status}>{APPLICATION_STATUS_META[status].label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 {parsedEmail.detectedMeetingLink ? (
                   <p className="truncate text-xs text-indigo-600"><strong>Meeting Link:</strong> {parsedEmail.detectedMeetingLink}</p>
                 ) : null}
                 {parsedEmail.detectedDateText ? (
                   <p className="text-xs"><strong>Detected Date:</strong> {parsedEmail.detectedDateText}</p>
                 ) : null}
-                <Button size="sm" onClick={confirmEmailApplication}>
+                <Button size="sm" type="submit" disabled={savingEmail}>
                   <CheckCircle2 className="h-4 w-4" /> Confirm & Create Application
                 </Button>
-              </div>
+              </form>
             )}
           </div>
         </CardContent>

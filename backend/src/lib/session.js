@@ -13,7 +13,7 @@ export async function getSessionContext(requestHeaders = null) {
     return null;
   }
 
-  const dbUser = await prisma.user.findUnique({
+  const userQuery = prisma.user.findUnique({
     where: { id: sessionData.user.id },
     select: {
       id: true,
@@ -47,12 +47,8 @@ export async function getSessionContext(requestHeaders = null) {
     },
   });
 
-  if (!dbUser || dbUser.isSuspended || dbUser.deletedAt) {
-    return null;
-  }
-
-  const dbSession = await prisma.session.findUnique({
-    where: { id: sessionData.session.id, userId: dbUser.id },
+  const sessionQuery = prisma.session.findUnique({
+    where: { id: sessionData.session.id, userId: sessionData.user.id },
     select: {
       id: true,
       expiresAt: true,
@@ -64,7 +60,9 @@ export async function getSessionContext(requestHeaders = null) {
     },
   });
 
-  if (!dbSession || new Date(dbSession.expiresAt) <= new Date()) {
+  const [dbUser, dbSession] = await Promise.all([userQuery, sessionQuery]);
+  if (!dbUser || dbUser.isSuspended || dbUser.deletedAt ||
+      !dbSession || new Date(dbSession.expiresAt) <= new Date()) {
     return null;
   }
 

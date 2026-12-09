@@ -122,6 +122,27 @@ test.describe('PlacePilot AI End-to-End & Security Verification', () => {
     await page.goto('/resumes');
     await expect(page.getByText('E2E Verified PDF').first()).toBeVisible({ timeout: 15000 });
 
+    // 8b. Navigate to full-page Career Roadmap, generate 30-day Backend Developer roadmap, interact & verify persistence
+    await page.goto('/roadmap');
+    await expect(page.getByRole('heading', { name: 'Career Roadmap' })).toBeVisible();
+    await page.getByRole('button', { name: /Backend Developer/i }).click();
+    await page.getByRole('button', { name: /30 Days/i }).click();
+    await page.getByRole('button', { name: 'Generate Career Roadmap' }).click();
+
+    await expect(page.getByText('0/4 weeks').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Week 1 Inspector')).toBeVisible();
+    await page.getByRole('button', { name: 'Mark Complete' }).click();
+    await expect(page.getByText('1/4 weeks').first()).toBeVisible({ timeout: 10000 });
+
+    await page.getByRole('button', { name: 'Add to Tasks' }).click();
+    await page.getByRole('tab', { name: /Skill Gap & Interview Matrix/i }).click();
+    await expect(page.getByText('Core Skills Coverage Matrix')).toBeVisible();
+    await page.getByRole('tab', { name: /Projects & Deliverables/i }).click();
+    await expect(page.getByText('Weekly Deliverables Checklist')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText('1/4 weeks').first()).toBeVisible({ timeout: 15000 });
+
     // 9. Account deletion succeeds cleanly for freshly authenticated session
     const deleteRes = await page.evaluate(async () => {
       const r = await fetch('/api/v1/settings', { method: 'DELETE' });

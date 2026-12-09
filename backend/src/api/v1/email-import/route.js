@@ -4,7 +4,7 @@ import { apiSuccess, handleApiError } from '@placepilot/backend/lib/errors';
 import { requireApiSession } from '@placepilot/backend/server/services/api-context';
 import { parseRecruitmentEmailContent } from '@placepilot/backend/server/services/email-parser';
 import { createApplication } from '@placepilot/backend/server/services/applications';
-import { getProviderCapabilities } from '@placepilot/backend/config/env';
+import { createApplicationSchema } from '@placepilot/backend/server/validators/applications';
 
 const parseSchema = z.object({
   action: z.enum(['PARSE', 'CONFIRM_CREATE']).default('PARSE'),
@@ -22,20 +22,21 @@ export async function POST(request) {
     const input = parseSchema.parse(await readJson(request));
 
     if (input.action === 'CONFIRM_CREATE') {
-      const app = await createApplication(ctx.user.id, {
-        companyName: input.companyName || 'Imported Company',
-        jobTitle: input.jobTitle || 'Software Role (From Email)',
+      const application = createApplicationSchema.parse({
+        companyName: input.companyName,
+        jobTitle: input.jobTitle,
         jobSource: 'Email Import',
-        status: input.status || 'APPLIED',
+        status: input.status,
         notesSummary: `Confirmed from imported email: ${input.subject}`,
       });
+      const app = await createApplication(ctx.user.id, application);
       return apiSuccess({ createdApplication: app }, undefined, 201);
     }
 
     const parsed = parseRecruitmentEmailContent(input);
     return apiSuccess({
       ...parsed,
-      automaticSyncEnabled: getProviderCapabilities().emailSyncEnabled,
+      automaticSyncEnabled: false,
     });
   } catch (error) {
     return handleApiError(error);

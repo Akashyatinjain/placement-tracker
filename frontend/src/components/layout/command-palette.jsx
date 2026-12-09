@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { useDispatch, useSelector } from 'react-redux';
 import { Command } from 'cmdk';
 import {
   BarChart3,
@@ -25,8 +26,8 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { useUiStore } from '@/stores/ui-store';
-import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { setCommandPaletteOpen, toggleCommandPalette } from '@/stores/workspace-store';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 const QUICK_ROUTES = [
   { group: 'Navigation', label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
@@ -53,28 +54,30 @@ const QUICK_ROUTES = [
 
 export function CommandPalette() {
   const router = useRouter();
-  const open = useUiStore((s) => s.commandPaletteOpen);
-  const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const dispatch = useDispatch();
+  const open = useSelector((state) => state.workspace.commandPaletteOpen);
 
   useEffect(() => {
     function onKeyDown(e) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setOpen(!open);
+        dispatch(toggleCommandPalette());
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, setOpen]);
+  }, [dispatch]);
 
   function navigate(href) {
-    setOpen(false);
+    dispatch(setCommandPaletteOpen(false));
     router.push(href);
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(isOpen) => dispatch(setCommandPaletteOpen(isOpen))}>
       <DialogContent className="max-w-lg overflow-hidden p-0 [&>button]:hidden">
+        <DialogTitle className="sr-only">Jump to a workspace page</DialogTitle>
+        <DialogDescription className="sr-only">Search pages and press Enter to open the selected page.</DialogDescription>
         <Command className="bg-white dark:bg-slate-900">
           <div className="flex items-center border-b border-slate-200 px-3 dark:border-slate-800">
             <Search className="mr-2 h-4 w-4 shrink-0 text-slate-400" />

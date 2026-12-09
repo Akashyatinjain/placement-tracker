@@ -4,6 +4,8 @@ import { prisma } from '@placepilot/backend/lib/prisma';
 import { apiSuccess, handleApiError } from '@placepilot/backend/lib/errors';
 import { requireApiSession } from '@placepilot/backend/server/services/api-context';
 import { NOTIFICATION_CATEGORIES_LIST } from '@placepilot/backend/constants/notifications';
+import { getProviderCapabilities } from '@placepilot/backend/config/env';
+import { processDueReminders } from '@placepilot/backend/server/services/reminders';
 
 const patchSchema = z.object({
   action: z.enum(['MARK_READ', 'MARK_ALL_READ', 'UPDATE_PREFERENCES']),
@@ -23,6 +25,10 @@ const patchSchema = z.object({
 export async function GET(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'notifications-read' });
+    const capabilities = getProviderCapabilities();
+    if (!capabilities.inngest) {
+      await processDueReminders(new Date(), { userId: ctx.user.id });
+    }
     const [items, unreadCount, preferences] = await Promise.all([
       prisma.notification.findMany({
         where: { userId: ctx.user.id },
@@ -32,7 +38,12 @@ export async function GET(request) {
       prisma.notification.count({ where: { userId: ctx.user.id, isRead: false } }),
       prisma.notificationPreference.findMany({ where: { userId: ctx.user.id } }),
     ]);
-    return apiSuccess({ items, unreadCount, preferences });
+    return apiSuccess({
+      items,
+      unreadCount,
+      preferences,
+      delivery: { backgroundReminders: capabilities.inngest, email: capabilities.resend },
+    });
   } catch (error) {
     return handleApiError(error);
   }

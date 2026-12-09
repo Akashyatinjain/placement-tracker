@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { getProviderCapabilities } from '@placepilot/backend/config/env';
 import { encryptSecret, decryptSecret } from '@placepilot/backend/lib/encryption';
@@ -138,27 +139,33 @@ export async function fetchGitHubPublicProfile(username, accessToken = null) {
   };
 
   const [userRes, reposRes] = await Promise.all([
-    fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}`, { headers }),
-    fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}/repos?sort=updated&per_page=30`, { headers }),
+    fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}`, { headers, signal: AbortSignal.timeout(8000) }),
+    fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}/repos?sort=updated&per_page=30`, { headers, signal: AbortSignal.timeout(8000) }),
   ]);
 
   if (userRes.status === 404) {
     throw new AppError(`GitHub user "${cleanUsername}" was not found`, 404, 'GITHUB_USER_NOT_FOUND');
   }
-  if (userRes.status === 403 || userRes.status === 429) {
+  if ([userRes.status, reposRes.status].some((status) => status === 403 || status === 429)) {
     throw new AppError('GitHub API rate limit exceeded. Try again shortly or connect OAuth.', 429, 'GITHUB_RATE_LIMITED');
   }
   if (!userRes.ok) {
     throw new AppError(`GitHub API error (${userRes.status})`, 502, 'GITHUB_PROVIDER_ERROR');
   }
+  if (!reposRes.ok) {
+    throw new AppError(`Could not synchronize GitHub repositories (${reposRes.status})`, 502, 'GITHUB_PROVIDER_ERROR');
+  }
 
   const userJson = await userRes.json();
-  const reposJson = reposRes.ok ? await reposRes.json() : [];
+  const reposJson = await reposRes.json();
+  if (!Array.isArray(reposJson)) {
+    throw new AppError('GitHub returned an invalid repository listing', 502, 'GITHUB_PROVIDER_ERROR');
+  }
 
   const languageCounts = {};
   let totalStars = 0;
   let totalForks = 0;
-  const repositories = (Array.isArray(reposJson) ? reposJson : []).map((repo) => {
+  const repositories = reposJson.map((repo) => {
     totalStars += repo.stargazers_count || 0;
     totalForks += repo.forks_count || 0;
     if (repo.language) {
@@ -388,44 +395,55 @@ export async function syncCodeforcesProfile(username) {
     throw new AppError('Valid Codeforces handle is required', 400, 'INVALID_HANDLE');
   }
 
-  const [infoRes, statusRes] = await Promise.all([
-    fetch(`https://codeforces.com/api/user.info?handles=${encodeURIComponent(cleanHandle)}`),
-    fetch(`https://codeforces.com/api/user.status?handle=${encodeURIComponent(cleanHandle)}&from=1&count=500`),
-  ]);
+  const queryHandle = encodeURIComponent(cleanHandle);
+  const cacheKey = `cf:public:${cleanHandle.toLowerCase()}`;
+  const cached = await cacheGet(cacheKey);
+  if (cached) return cached;
+
+  const infoRes = await fetch(`https://codeforces.com/api/user.info?handles=${queryHandle}`, {
+    signal: AbortSignal.timeout(7000),
+  });
 
   if (!infoRes.ok) {
     throw new AppError('Codeforces API is temporarily unreachable', 502, 'CODEFORCES_API_ERROR');
   }
   const infoJson = await infoRes.json();
   if (infoJson.status !== 'OK' || !infoJson.result?.[0]) {
+    if (/limit/i.test(infoJson.comment || '')) {
+      throw new AppError('Codeforces API rate limit reached. Try again shortly.', 429, 'CODEFORCES_RATE_LIMITED');
+    }
     throw new AppError(infoJson.comment || `Codeforces user "${cleanHandle}" not found`, 404, 'CODEFORCES_NOT_FOUND');
   }
 
+  // The public Codeforces API allows one request per two seconds.
+  await wait(2100);
+  const statusRes = await fetch(`https://codeforces.com/api/user.status?handle=${queryHandle}&from=1&count=500`, {
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!statusRes.ok) throw new AppError('Codeforces submissions are temporarily unavailable', 502, 'CODEFORCES_API_ERROR');
+  const submissions = await statusRes.json();
+  if (submissions.status !== 'OK' || !Array.isArray(submissions.result)) {
+    throw new AppError('Codeforces submissions could not be synchronized. Try again shortly.', 502, 'CODEFORCES_API_ERROR');
+  }
+
   const cfUser = infoJson.result[0];
-  let solvedKeys = new Set();
+  const solvedKeys = new Set();
   let easy = 0;
   let medium = 0;
   let hard = 0;
 
-  if (statusRes.ok) {
-    const statusJson = await statusRes.json();
-    if (statusJson.status === 'OK' && Array.isArray(statusJson.result)) {
-      for (const sub of statusJson.result) {
-        if (sub.verdict === 'OK' && sub.problem) {
-          const key = `${sub.problem.contestId || 'x'}-${sub.problem.index || sub.problem.name}`;
-          if (!solvedKeys.has(key)) {
-            solvedKeys.add(key);
-            const rating = sub.problem.rating || 1200;
-            if (rating <= 1100) easy += 1;
-            else if (rating <= 1600) medium += 1;
-            else hard += 1;
-          }
-        }
-      }
-    }
+  for (const { verdict, problem } of submissions.result) {
+    if (verdict !== 'OK' || !problem) continue;
+    const key = JSON.stringify([problem.contestId ?? problem.problemsetName, problem.index, problem.name]);
+    if (solvedKeys.has(key)) continue;
+    solvedKeys.add(key);
+    if (typeof problem.rating !== 'number') continue;
+    if (problem.rating <= 1100) easy += 1;
+    else if (problem.rating <= 1600) medium += 1;
+    else hard += 1;
   }
 
-  return {
+  const snapshot = {
     username: cfUser.handle,
     profileUrl: `https://codeforces.com/profile/${encodeURIComponent(cfUser.handle)}`,
     contestRating: cfUser.rating || cfUser.maxRating || null,
@@ -435,4 +453,6 @@ export async function syncCodeforcesProfile(username) {
     hardSolved: hard,
     dataOrigin: 'SYNCED',
   };
+  await cacheSet(cacheKey, snapshot, 120);
+  return snapshot;
 }
