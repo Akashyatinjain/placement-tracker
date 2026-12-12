@@ -11,6 +11,7 @@ import {
   CalendarDays,
   CalendarPlus,
   CheckCircle2,
+  Code2,
   Download,
   ExternalLink,
   GitBranch,
@@ -65,6 +66,8 @@ function ProviderLogo({ provider }) {
   const Logo = {
     github: GitBranch,
     linkedin: BriefcaseBusiness,
+    leetcode: Code2,
+    codeforces: Code2,
     google_calendar: CalendarDays,
     microsoft_calendar: CalendarDays,
     gmail: Mail,
@@ -90,6 +93,8 @@ export default function IntegrationsPage() {
   const handledOAuthReturn = useRef(false);
   const [ghUser, setGhUser] = useState('');
   const [liUrl, setLiUrl] = useState('');
+  const [leetcodeUrl, setLeetcodeUrl] = useState('');
+  const [codeforcesHandle, setCodeforcesHandle] = useState('');
   const [busy, setBusy] = useState({});
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -163,10 +168,14 @@ export default function IntegrationsPage() {
           ? 'GitHub public profile synced'
           : provider === 'linkedin'
             ? 'LinkedIn profile saved'
+            : provider === 'leetcode'
+              ? 'LeetCode profile link saved; stats remain manually entered'
+              : provider === 'codeforces'
+                ? 'Codeforces profile synced via the official API'
             : `${provider.replaceAll('_', ' ')} updated`,
       );
       await queryClient.invalidateQueries({ queryKey: ['integrations'] });
-      if (provider === 'github') invalidateDashboard(queryClient, 'coding');
+      if (provider === 'github' || provider === 'codeforces') invalidateDashboard(queryClient, 'coding');
     } catch {
       toast.error('Connection failed. Check your network connection and try again.');
     } finally {
@@ -196,7 +205,7 @@ export default function IntegrationsPage() {
       }
       setDisconnectTarget(null);
       await queryClient.invalidateQueries({ queryKey: ['integrations'] });
-      if (provider === 'github') invalidateDashboard(queryClient, 'coding');
+      if (provider === 'github' || provider === 'codeforces') invalidateDashboard(queryClient, 'coding');
     } catch {
       toast.error('Disconnect failed. Check your network connection and try again.');
     } finally {
@@ -222,6 +231,26 @@ export default function IntegrationsPage() {
       return;
     }
     connectManual('linkedin', { profileUrl });
+  }
+
+  function submitLeetCode(event, item) {
+    event.preventDefault();
+    const profileUrl = leetcodeUrl.trim() || item.profileUrl;
+    if (!profileUrl) {
+      toast.error('Enter your LeetCode profile URL first');
+      return;
+    }
+    connectManual('leetcode', { profileUrl });
+  }
+
+  function submitCodeforces(event, item) {
+    event.preventDefault();
+    const username = codeforcesHandle.trim() || item.externalUsername;
+    if (!username) {
+      toast.error('Enter your Codeforces handle first');
+      return;
+    }
+    connectManual('codeforces', { username });
   }
 
   async function parseEmail(e) {
@@ -302,7 +331,15 @@ export default function IntegrationsPage() {
       />
 
       {intQuery.isLoading ? (
-        <Skeleton className="h-64 w-full rounded-xl" />
+        <Card>
+          <CardContent className="flex items-center gap-3 p-6">
+            <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Loading available integrations</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Checking connection status and available actions…</p>
+            </div>
+          </CardContent>
+        </Card>
       ) : intQuery.isError ? (
         <Card className="border-rose-200 dark:border-rose-900/70">
           <CardContent className="flex flex-col items-start gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
@@ -378,6 +415,60 @@ export default function IntegrationsPage() {
                     <div className="flex items-start gap-1.5 rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-600 dark:bg-slate-950 dark:text-slate-400">
                       <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />
                       <span>Requested permissions: {item.minimalScopes.join(', ')}</span>
+                    </div>
+                  ) : null}
+
+                  {item.provider === 'leetcode' ? (
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Profile link only. LeetCode does not provide an authorized public stats API, so PlacePilot will not scrape or invent your statistics.
+                      </p>
+                      <form className="flex gap-2" onSubmit={(event) => submitLeetCode(event, item)}>
+                        <Input
+                          aria-label="LeetCode profile URL"
+                          placeholder={item.profileUrl || 'https://leetcode.com/u/handle/'}
+                          value={leetcodeUrl}
+                          disabled={connectPending}
+                          onChange={(event) => setLeetcodeUrl(event.target.value)}
+                        />
+                        <Button size="sm" type="submit" disabled={connectPending}>
+                          {connectPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                          {connectPending ? 'Saving' : 'Save'}
+                        </Button>
+                      </form>
+                    </div>
+                  ) : null}
+
+                  {item.provider === 'codeforces' ? (
+                    <div className="space-y-2">
+                      <form className="flex gap-2" onSubmit={(event) => submitCodeforces(event, item)}>
+                        <Input
+                          aria-label="Codeforces handle"
+                          placeholder={item.externalUsername || 'Codeforces handle'}
+                          value={codeforcesHandle}
+                          disabled={connectPending}
+                          onChange={(event) => setCodeforcesHandle(event.target.value)}
+                        />
+                        <Button size="sm" type="submit" disabled={connectPending}>
+                          {connectPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                          {connectPending ? 'Syncing' : item.lastSyncedAt ? 'Sync Now' : 'Sync Profile'}
+                        </Button>
+                      </form>
+                      {item.cachedSnapshot ? (
+                        <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-center dark:bg-slate-950">
+                          <div>
+                            <span className="block text-[10px] text-slate-500">SOLVED</span>
+                            <strong>{item.cachedSnapshot.totalSolved ?? 0}</strong>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] text-slate-500">RATING</span>
+                            <strong>{item.cachedSnapshot.contestRating ?? '—'}</strong>
+                          </div>
+                        </div>
+                      ) : null}
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Official public API sync; solved count is based on the latest 500 submissions.
+                      </p>
                     </div>
                   ) : null}
 

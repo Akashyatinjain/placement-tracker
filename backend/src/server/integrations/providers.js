@@ -29,7 +29,25 @@ export const INTEGRATION_REGISTRY = [
     provider: 'linkedin',
     name: 'LinkedIn',
     category: 'Professional Identity',
-    description: 'Save a public LinkedIn profile URL to your private PlacePilot profile.',
+    description: 'Save a public LinkedIn profile URL. LinkedIn profile data is not synchronized.',
+    oauthSupported: false,
+    manualSupported: true,
+    minimalScopes: [],
+  },
+  {
+    provider: 'leetcode',
+    name: 'LeetCode',
+    category: 'Developer Profile',
+    description: 'Save your public profile link. LeetCode does not provide an authorized public stats API.',
+    oauthSupported: false,
+    manualSupported: true,
+    minimalScopes: [],
+  },
+  {
+    provider: 'codeforces',
+    name: 'Codeforces',
+    category: 'Developer Profile',
+    description: 'Sync your public profile, rating, and recent problem-solving stats using the official API.',
     oauthSupported: false,
     manualSupported: true,
     minimalScopes: [],
@@ -74,7 +92,7 @@ export const INTEGRATION_REGISTRY = [
 
 function isProviderEnvConfigured(provider) {
   const caps = getProviderCapabilities();
-  return provider === 'github' && caps.githubIntegrationOAuth;
+  return (provider === 'github' && caps.githubIntegrationOAuth) || provider === 'codeforces';
 }
 
 export async function listUserIntegrations(userId) {
@@ -225,7 +243,7 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
   if (!INTEGRATION_REGISTRY.some((item) => item.provider === provider)) {
     throw new AppError('This integration provider is not available.', 404, 'PROVIDER_NOT_FOUND');
   }
-  if (!['github', 'linkedin'].includes(provider)) {
+  if (!['github', 'linkedin', 'leetcode', 'codeforces'].includes(provider)) {
     throw new AppError('This provider does not currently support a direct connection.', 501, 'PROVIDER_UNSUPPORTED');
   }
 
@@ -333,6 +351,98 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
     });
   }
 
+  if (provider === 'leetcode') {
+    const profileUrl = payload.profileUrl?.trim();
+    const match = profileUrl?.match(/^https:\/\/(?:www\.)?leetcode\.com\/u\/([a-zA-Z0-9_-]{1,30})\/?(?:[?#][^\s]*)?$/);
+    if (!match) {
+      throw new AppError('Provide a valid https://leetcode.com/u/<username> profile URL', 400, 'INVALID_LEETCODE_URL');
+    }
+    const externalUsername = match[1];
+    const canonicalProfileUrl = `https://leetcode.com/u/${encodeURIComponent(externalUsername)}/`;
+    return prisma.connectedIntegration.upsert({
+      where: { userId_provider: { userId, provider: 'leetcode' } },
+      select: integrationResultFields,
+      update: {
+        profileUrl: canonicalProfileUrl,
+        externalUsername,
+        status: INTEGRATION_STATES.MANUAL_PROFILE,
+        lastSyncedAt: null,
+        lastError: null,
+        cachedSnapshot: null,
+      },
+      create: {
+        userId,
+        provider: 'leetcode',
+        profileUrl: canonicalProfileUrl,
+        externalUsername,
+        status: INTEGRATION_STATES.MANUAL_PROFILE,
+        lastSyncedAt: null,
+      },
+    });
+  }
+
+  if (provider === 'codeforces') {
+    const username = payload.username?.trim();
+    if (!username || !/^[a-zA-Z0-9._-]{2,40}$/.test(username)) {
+      throw new AppError('Valid Codeforces handle is required to sync the public profile', 400, 'INVALID_HANDLE');
+    }
+
+    await prisma.connectedIntegration.upsert({
+      where: { userId_provider: { userId, provider: 'codeforces' } },
+      update: { status: INTEGRATION_STATES.SYNCING, externalUsername: username, lastError: null },
+      create: {
+        userId,
+        provider: 'codeforces',
+        status: INTEGRATION_STATES.SYNCING,
+        externalUsername: username,
+      },
+    });
+
+    try {
+      const snapshot = await syncCodeforcesProfile(username);
+      const updated = await prisma.connectedIntegration.update({
+        where: { userId_provider: { userId, provider: 'codeforces' } },
+        select: integrationResultFields,
+        data: {
+          status: INTEGRATION_STATES.CONNECTED,
+          externalUsername: snapshot.username,
+          profileUrl: snapshot.profileUrl,
+          privateAccessOptIn: false,
+          cachedSnapshot: snapshot,
+          lastSyncedAt: new Date(),
+          lastError: null,
+        },
+      });
+      await prisma.integrationSyncLog.create({
+        data: {
+          userId,
+          integrationId: updated.id,
+          status: 'SUCCESS',
+          message: `Synced public Codeforces stats for ${snapshot.username}`,
+          itemsSynced: snapshot.totalSolved,
+        },
+      });
+      return updated;
+    } catch (err) {
+      const failed = await prisma.connectedIntegration.update({
+        where: { userId_provider: { userId, provider: 'codeforces' } },
+        data: {
+          status: INTEGRATION_STATES.SYNC_FAILED,
+          lastError: err.message,
+        },
+      });
+      await prisma.integrationSyncLog.create({
+        data: {
+          userId,
+          integrationId: failed.id,
+          status: err.statusCode === 429 ? 'RATE_LIMITED' : 'FAILED',
+          message: err.message,
+        },
+      });
+      throw err;
+    }
+  }
+
   throw new AppError('This provider does not currently support a direct connection.', 501, 'PROVIDER_UNSUPPORTED');
 }
 
@@ -394,6 +504,8 @@ export async function disconnectIntegration(userId, provider) {
 
   if (existing.externalUsername && provider === 'github') {
     await cacheDel(`gh:public:${existing.externalUsername}`);
+  } else if (existing.externalUsername && provider === 'codeforces') {
+    await cacheDel(`cf:public:${existing.externalUsername.toLowerCase()}`);
   }
 
   await prisma.$transaction([
