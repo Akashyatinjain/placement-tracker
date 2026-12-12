@@ -8,17 +8,21 @@ import { scheduleEventReminders } from '@placepilot/backend/server/services/remi
 
 export async function GET(request) {
   try {
-    const ctx = await requireApiSession(request, { ratePrefix: 'calendar-read' });
+    const ctx = await requireApiSession(request, { ratePrefix: 'calendar-read', includeWorkspace: false });
+    const workspace = new URL(request.url).searchParams.get('view') === 'workspace';
     const [events, reminders] = await Promise.all([
       prisma.calendarEvent.findMany({
         where: { userId: ctx.user.id },
         orderBy: { startAt: 'asc' },
-        include: { reminders: true },
+        ...(workspace ? {
+          select: { id: true, title: true, eventType: true, startAt: true },
+        } : { include: { reminders: true } }),
       }),
       prisma.reminder.findMany({
         where: { userId: ctx.user.id },
         orderBy: { scheduledFor: 'asc' },
         take: 40,
+        ...(workspace ? { select: { id: true, title: true, status: true, scheduledFor: true } } : {}),
       }),
     ]);
     return apiSuccess({ events, reminders });

@@ -37,6 +37,22 @@ test.describe('PlacePilot AI End-to-End & Security Verification', () => {
     await page.waitForURL(/\/dashboard/, { timeout: 25000 });
     await expect(page.getByRole('heading', { name: /Welcome back/i })).toBeVisible();
 
+    await page.goto('/integrations');
+    await expect(page.getByRole('heading', { name: 'Integrations Hub' })).toBeVisible();
+    const integrationSearch = page.getByRole('textbox', { name: 'Search integrations' });
+    await integrationSearch.fill('github');
+    await expect(page.getByText('GitHub').first()).toBeVisible();
+    await expect(page.getByText('Gmail Import')).toHaveCount(0);
+    await integrationSearch.fill('no-such-provider');
+    await expect(page.getByText('No matching integrations')).toBeVisible();
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(page.getByText('GitHub').first()).toBeVisible();
+    await page.getByRole('combobox', { name: 'Filter integrations by category' }).click();
+    await page.getByRole('option', { name: 'Developer Profile' }).click();
+    await expect(page.getByText('GitHub').first()).toBeVisible();
+    await expect(page.getByText('LinkedIn').first()).toHaveCount(0);
+    await page.goto('/dashboard');
+
     // 3. Student cannot access Admin Console (403 on API)
     const adminForbidden = await page.evaluate(async () => {
       const r = await fetch('/api/v1/admin');
@@ -116,9 +132,31 @@ test.describe('PlacePilot AI End-to-End & Security Verification', () => {
     expect(exportStatus.status).toBe(200);
     expect(exportStatus.text).toContain('E2E Systems');
 
-    // 8. Navigate to Coding Dashboard and Resumes
+    // 8. Navigate to Coding Dashboard, A-to-Z DSA Tracker, and Resumes
     await page.goto('/coding');
     await expect(page.getByRole('heading', { name: 'Unified Coding Dashboard' })).toBeVisible();
+
+    await page.goto('/dsa');
+    await expect(page.getByRole('heading', { name: 'A-to-Z DSA Preparation Tracker' })).toBeVisible();
+    await expect(page.getByText(/Recommended Next Problems/i)).toBeVisible();
+    await expect(page.getByText(/0\/\d+ solved/)).toBeVisible();
+
+    // Verify beginner guide tab works
+    await page.getByRole('tab', { name: /Beginner Roadmap & Big-O/i }).click();
+    await expect(page.getByText(/Constraints-to-Complexity/i)).toBeVisible();
+    await page.getByRole('tab', { name: /A-to-Z Curriculum/i }).click();
+
+    // Log first recommended problem via drawer status and verify DB persistence across reload
+    await page.getByRole('button', { name: /Hint & Notes/i }).first().click();
+    await page.getByTestId('drawer-status-select').click();
+    await page.getByRole('option', { name: 'Solved Independently' }).click();
+    await page.getByRole('button', { name: /Log Status & Attempt/i }).click();
+    await expect(page.getByText(/Attempt History \(1\)/i)).toBeVisible({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Close' }).first().click();
+    await expect(page.getByText(/1\/\d+ solved/).first()).toBeVisible({ timeout: 10000 });
+    await page.reload();
+    await expect(page.getByText(/1\/\d+ solved/).first()).toBeVisible({ timeout: 15000 });
+
     await page.goto('/resumes');
     await expect(page.getByText('E2E Verified PDF').first()).toBeVisible({ timeout: 15000 });
 

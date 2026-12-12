@@ -271,3 +271,12 @@ export const INTEGRATION_STATES = {
 export const DEFAULT_TIMEZONE = 'Asia/Kolkata';
 export const DEFAULT_CURRENCY = 'INR';
 export const DEFAULT_LOCALE = 'en-IN';
+
+export {
+  DSA_STATUS_LIST,
+  DSA_STATUS_META,
+  DSA_SOLVED_STATUSES,
+  DSA_INDEPENDENT_STATUSES,
+  DEFAULT_REVISION_INTERVALS,
+  REVISION_RATING_META,
+} from './dsa-a2z-guides.js';

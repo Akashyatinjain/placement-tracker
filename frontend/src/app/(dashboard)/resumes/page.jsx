@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
+import { fetchApiData } from '@/lib/api-query';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -45,11 +47,7 @@ export default function ResumesPage() {
 
   const resumesQuery = useQuery({
     queryKey: ['resumes'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/resumes');
-      if (!res.ok) throw new Error('Failed to load resumes');
-      return (await res.json()).data || [];
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/resumes?view=workspace', { signal }),
   });
 
   const resumes = resumesQuery.data || [];
@@ -133,6 +131,7 @@ export default function ResumesPage() {
       }
       setAnalysisResult(json.data);
       toast.success('Resume compatibility breakdown ready');
+      invalidateDashboard(queryClient, 'summary');
       queryClient.invalidateQueries({ queryKey: ['resumes'] });
     } finally {
       setAnalyzing(false);
@@ -165,6 +164,7 @@ export default function ResumesPage() {
     const res = await fetch(`/api/v1/resumes/${resumeId}`, { method: 'DELETE' });
     if (res.ok) {
       toast.success('Resume deleted');
+      invalidateDashboard(queryClient, 'summary');
       setAnalysisResult(null);
       queryClient.invalidateQueries({ queryKey: ['resumes'] });
     }
@@ -231,7 +231,7 @@ export default function ResumesPage() {
                         {r.isDefault ? <Badge variant="success">Default</Badge> : null}
                       </div>
                       <p className="text-xs text-slate-500">
-                        {r.targetRole || 'General'} • {r.fileName || `Template: ${r.template}`} • {r.versions?.length || 1} version(s)
+                        {r.targetRole || 'General'} • {r.fileName || `Template: ${r.template}`} • {r.versionCount || 1} version(s)
                       </p>
                     </div>
                     <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -240,7 +240,7 @@ export default function ResumesPage() {
                           <Star className="h-4 w-4" />
                         </Button>
                       ) : null}
-                      {r.storageKey ? (
+                      {r.hasFile ? (
                         <Button variant="ghost" size="icon-sm" title="Download Signed File" onClick={() => downloadSigned(r.id)}>
                           <Download className="h-4 w-4" />
                         </Button>

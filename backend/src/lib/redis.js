@@ -4,12 +4,13 @@ import { getEnv, getProviderCapabilities } from '@placepilot/backend/config/env'
 class InMemoryRedisFallback {
   constructor() {
     this.store = new Map();
+    this.nextExpirySweep = 0;
   }
 
   async get(key) {
     const entry = this.store.get(key);
     if (!entry) return null;
-    if (entry.expiresAt && Date.now() > entry.expiresAt) {
+    if (entry.expiresAt && Date.now() >= entry.expiresAt) {
       this.store.delete(key);
       return null;
     }
@@ -17,7 +18,14 @@ class InMemoryRedisFallback {
   }
 
   async set(key, value, opts = {}) {
-    const expiresAt = opts.ex ? Date.now() + opts.ex * 1000 : null;
+    const now = Date.now();
+    if (now >= this.nextExpirySweep) {
+      for (const [storedKey, entry] of this.store) {
+        if (entry.expiresAt && entry.expiresAt <= now) this.store.delete(storedKey);
+      }
+      this.nextExpirySweep = now + 60_000;
+    }
+    const expiresAt = opts.ex ? now + opts.ex * 1000 : null;
     this.store.set(key, { value, expiresAt });
     return 'OK';
   }

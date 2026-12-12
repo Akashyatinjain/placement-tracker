@@ -126,9 +126,27 @@ enum ProblemDifficulty {
 
 enum ProblemStatus {
   TODO
+  IN_PROGRESS
   ATTEMPTING
+  STUCK
+  SOLVED_WITH_HELP
   SOLVED
   NEEDS_REVISION
+  MASTERED
+}
+
+enum RevisionRating {
+  FORGOT
+  DIFFICULT
+  REMEMBERED_WITH_HELP
+  COMFORTABLE
+  MASTERED
+}
+
+enum DailyPlanItemType {
+  CONCEPT
+  NEW_PROBLEM
+  REVISION
 }
 
 enum NotificationCategory {
@@ -209,8 +227,12 @@ model User {
   codingProfiles          CodingProfile[]
   codingActivities        CodingActivity[]
   problemProgress         ProblemProgress[]
+  problemAttempts         ProblemAttempt[]
+  revisionHistories       RevisionHistory[]
   studySheets             StudySheet[]
   preparationGoals        PreparationGoal[]
+  dsaStudyGoal            DsaStudyGoal?
+  dailyStudyPlanItems     DailyStudyPlanItem[]
   careerRoadmaps          CareerRoadmap[]
   mockInterviews          MockInterview[]
   interviewAnswers        InterviewAnswer[]
@@ -588,6 +610,7 @@ model JobOpportunity {
 
   @@index([companyName, title])
   @@index([deadline])
+  @@index([createdByUserId])
   @@map("job_opportunities")
 }
 
@@ -640,6 +663,7 @@ model JobApplication {
   @@index([userId, status, isArchived])
   @@index([userId, deadline])
   @@index([userId, companyName])
+  @@index([userId, isArchived, updatedAt, id])
   @@map("job_applications")
 }
 
@@ -871,11 +895,13 @@ model CodingStatistics {
   easySolved      Int            @default(0)
   mediumSolved    Int            @default(0)
   hardSolved      Int            @default(0)
-  contestRating   Int?
-  contestsAttended Int           @default(0)
-  currentStreak   Int            @default(0)
-  topicBreakdown  Json?
-  dataOrigin      SyncDataOrigin @default(MANUAL)
+  contestRating    Int?
+  contestsAttended Int            @default(0)
+  currentStreak    Int            @default(0)
+  longestStreak    Int            @default(0)
+  topicBreakdown   Json?
+  recentSubmissions Json?
+  dataOrigin       SyncDataOrigin @default(MANUAL)
   updatedAt       DateTime       @updatedAt
 
   @@map("coding_statistics")
@@ -898,46 +924,114 @@ model CodingActivity {
 }
 
 model CodingProblem {
-  id           String            @id @default(cuid())
-  userId       String?           // null for shared catalog problems
-  title        String
-  problemUrl   String?
-  platform     CodingPlatform    @default(LEETCODE)
-  difficulty   ProblemDifficulty @default(MEDIUM)
-  topic        String
-  isCurated    Boolean           @default(false)
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
+  id                      String            @id @default(cuid())
+  userId                  String?           // null for shared catalog problems
+  title                   String
+  problemUrl              String?
+  platform                CodingPlatform    @default(LEETCODE)
+  difficulty              ProblemDifficulty @default(MEDIUM)
+  topic                   String
+  subtopic                String?
+  stepNumber              Int?
+  pattern                 String?
+  estimatedMinutes        Int               @default(25)
+  expectedTimeComplexity  String?
+  expectedSpaceComplexity String?
+  isCoreMilestone         Boolean           @default(false)
+  isCurated               Boolean           @default(false)
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
 
-  progress ProblemProgress[]
+  progress        ProblemProgress[]
+  attempts        ProblemAttempt[]
+  revisionHistory RevisionHistory[]
+  studySheetItems StudySheetProblem[]
+  planItems       DailyStudyPlanItem[]
 
   @@index([topic, difficulty])
+  @@index([stepNumber, difficulty])
   @@index([userId])
   @@map("coding_problems")
 }
 
 model ProblemProgress {
-  id               String        @id @default(cuid())
-  userId           String
-  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  problemId        String
-  problem          CodingProblem @relation(fields: [problemId], references: [id], onDelete: Cascade)
-  studySheetId     String?
-  studySheet       StudySheet?   @relation(fields: [studySheetId], references: [id], onDelete: SetNull)
-  status           ProblemStatus @default(TODO)
-  timeSpentMinutes Int           @default(0)
-  solutionNotes    String?       @db.Text
-  attempts         Int           @default(0)
-  completedAt      DateTime?
-  nextRevisionDate DateTime?
-  revisionInterval Int           @default(1)
-  isBookmarked     Boolean       @default(false)
-  updatedAt        DateTime      @updatedAt
+  id                      String          @id @default(cuid())
+  userId                  String
+  user                    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId               String
+  problem                 CodingProblem   @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  studySheetId            String?
+  studySheet              StudySheet?     @relation(fields: [studySheetId], references: [id], onDelete: SetNull)
+  status                  ProblemStatus   @default(TODO)
+  timeSpentMinutes        Int             @default(0)
+  solutionNotes           String?         @db.Text
+  attempts                Int             @default(0)
+  lastAttemptedAt         DateTime?
+  firstSolvedAt           DateTime?
+  completedAt             DateTime?
+  lastRevisedAt           DateTime?
+  revisionCount           Int             @default(0)
+  lastRevisionRating      RevisionRating?
+  nextRevisionDate        DateTime?
+  revisionInterval        Int             @default(1)
+  difficultyExperienced   String?
+  approachUsed            String?         @db.Text
+  mistakesMade            String?         @db.Text
+  edgeCasesNoted          String?         @db.Text
+  timeComplexityRecorded  String?
+  spaceComplexityRecorded String?
+  codeSnippet             String?         @db.Text
+  requiredHelp            Boolean         @default(false)
+  externalSubmissionUrl   String?
+  dataOrigin              SyncDataOrigin  @default(MANUAL)
+  isBookmarked            Boolean         @default(false)
+  updatedAt               DateTime        @updatedAt
 
   @@unique([userId, problemId])
   @@index([userId, status])
   @@index([userId, nextRevisionDate])
   @@map("problem_progress")
+}
+
+model ProblemAttempt {
+  id                    String         @id @default(cuid())
+  userId                String
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId             String
+  problem               CodingProblem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  status                ProblemStatus
+  durationMinutes       Int            @default(0)
+  difficultyExperienced String?
+  requiredHelp          Boolean        @default(false)
+  approachNotes         String?        @db.Text
+  mistakes              String?        @db.Text
+  edgeCases             String?        @db.Text
+  timeComplexity        String?
+  spaceComplexity       String?
+  externalSubmissionUrl String?
+  dataOrigin            SyncDataOrigin @default(MANUAL)
+  attemptedAt           DateTime       @default(now())
+
+  @@index([userId, problemId, attemptedAt])
+  @@index([userId, attemptedAt])
+  @@map("problem_attempts")
+}
+
+model RevisionHistory {
+  id                   String         @id @default(cuid())
+  userId               String
+  user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId            String
+  problem              CodingProblem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  rating               RevisionRating
+  previousIntervalDays Int
+  newIntervalDays      Int
+  notes                String?        @db.Text
+  reviewedAt           DateTime       @default(now())
+
+  @@index([userId, problemId, reviewedAt])
+  @@index([userId, reviewedAt])
+  @@map("revision_histories")
 }
 
 model StudySheet {
@@ -950,10 +1044,64 @@ model StudySheet {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
-  items ProblemProgress[]
+  items         ProblemProgress[]
+  sheetProblems StudySheetProblem[]
 
   @@index([userId])
   @@map("study_sheets")
+}
+
+model StudySheetProblem {
+  id           String        @id @default(cuid())
+  studySheetId String
+  studySheet   StudySheet    @relation(fields: [studySheetId], references: [id], onDelete: Cascade)
+  problemId    String
+  problem      CodingProblem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  sortOrder    Int           @default(0)
+  addedAt      DateTime      @default(now())
+
+  @@unique([studySheetId, problemId])
+  @@index([problemId])
+  @@map("study_sheet_problems")
+}
+
+model DsaStudyGoal {
+  id                    String    @id @default(cuid())
+  userId                String    @unique
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dailyTarget           Int       @default(3)
+  weeklyTarget          Int       @default(18)
+  dailyMinutes          Int       @default(90)
+  targetCompletionDate  DateTime?
+  preferredDifficulty   String    @default("BALANCED")
+  preferredLanguage     String    @default("JavaScript")
+  availableDaysPerWeek  Int[]     @default([1, 2, 3, 4, 5, 6])
+  upcomingInterviewDate DateTime?
+  revisionIntervals     Int[]     @default([2, 7, 14, 30, 60])
+  updatedAt             DateTime  @updatedAt
+
+  @@map("dsa_study_goals")
+}
+
+model DailyStudyPlanItem {
+  id               String            @id @default(cuid())
+  userId           String
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planDate         DateTime
+  itemType         DailyPlanItemType @default(NEW_PROBLEM)
+  stepNumber       Int?
+  problemId        String?
+  problem          CodingProblem?    @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  title            String
+  estimatedMinutes Int               @default(25)
+  isCompleted      Boolean           @default(false)
+  completedAt      DateTime?
+  rescheduledFrom  DateTime?
+  sortOrder        Int               @default(0)
+  createdAt        DateTime          @default(now())
+
+  @@index([userId, planDate])
+  @@map("daily_study_plan_items")
 }
 
 model PreparationGoal {

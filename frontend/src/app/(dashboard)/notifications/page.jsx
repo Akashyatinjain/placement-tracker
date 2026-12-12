@@ -1,5 +1,6 @@
 'use client';
 
+import { fetchApiData } from '@/lib/api-query';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -20,11 +21,7 @@ export default function NotificationsPage() {
     queryKey: ['notifications'],
     refetchInterval: 30000,
     refetchOnWindowFocus: true,
-    queryFn: async () => {
-      const res = await fetch('/api/v1/notifications');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data;
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/notifications', { signal }),
   });
 
   async function updateNotifications(body) {

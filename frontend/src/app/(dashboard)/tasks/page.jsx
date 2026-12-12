@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
+import { fetchApiData } from '@/lib/api-query';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -18,43 +20,68 @@ export default function TasksPage() {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('DSA');
   const [priority, setPriority] = useState('MEDIUM');
+  const [isAddingTask, setIsAddingTask] = useState(false);
+  const [pendingTaskId, setPendingTaskId] = useState(null);
 
   const tasksQuery = useQuery({
     queryKey: ['tasks'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/tasks');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data || [];
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/tasks', { signal }),
   });
 
   async function addTask(e) {
     e.preventDefault();
     if (!title.trim()) return;
-    const res = await fetch('/api/v1/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, category, priority, isDailyGoal: true }),
-    });
-    if (res.ok) {
+    setIsAddingTask(true);
+    try {
+      await fetchApiData('/api/v1/tasks', {
+        method: 'POST',
+        body: JSON.stringify({ title: title.trim(), category, priority, isDailyGoal: true }),
+      });
       setTitle('');
       toast.success('Task added');
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+        invalidateDashboard(queryClient, 'tasks', 'full'),
+      ]);
+    } catch (error) {
+      toast.error(error.message || 'Could not add task');
+    } finally {
+      setIsAddingTask(false);
     }
   }
 
   async function toggleTask(t) {
-    await fetch('/api/v1/tasks', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: t.id, isCompleted: !t.isCompleted }),
-    });
-    queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    setPendingTaskId(t.id);
+    try {
+      await fetchApiData('/api/v1/tasks', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: t.id, isCompleted: !t.isCompleted }),
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+        invalidateDashboard(queryClient, 'tasks', 'full'),
+      ]);
+    } catch (error) {
+      toast.error(error.message || 'Could not update task');
+    } finally {
+      setPendingTaskId(null);
+    }
   }
 
   async function deleteTask(id) {
-    await fetch(`/api/v1/tasks?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    setPendingTaskId(id);
+    try {
+      await fetchApiData(`/api/v1/tasks?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      toast.success('Task deleted');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+        invalidateDashboard(queryClient, 'tasks', 'full'),
+      ]);
+    } catch (error) {
+      toast.error(error.message || 'Could not delete task');
+    } finally {
+      setPendingTaskId(null);
+    }
   }
 
   const tasks = tasksQuery.data || [];
@@ -71,7 +98,7 @@ export default function TasksPage() {
         <CardHeader><CardTitle>Add Task</CardTitle></CardHeader>
         <CardContent>
           <form onSubmit={addTask} className="grid gap-3 sm:grid-cols-4">
-            <Input placeholder="e.g. Solve 3 DP medium problems" value={title} onChange={(e) => setTitle(e.target.value)} className="sm:col-span-2" />
+            <Input placeholder="e.g. Solve 3 DP medium problems" value={title} onChange={(e) => setTitle(e.target.value)} className="sm:col-span-2" maxLength={200} required />
             <Select value={category} onValueChange={setCategory}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -85,33 +112,43 @@ export default function TasksPage() {
                   {['LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
                 </SelectContent>
               </Select>
-              <Button type="submit"><Plus className="h-4 w-4" /></Button>
+              <Button type="submit" disabled={isAddingTask || !title.trim()} aria-label="Add task">
+                <Plus className="h-4 w-4" />
+              </Button>
             </div>
           </form>
         </CardContent>
       </Card>
 
-      {tasks.length === 0 ? (
+      {tasksQuery.isPending ? <p role="status" className="text-sm text-slate-500">Loading tasks…</p> : null}
+      {tasksQuery.isError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 p-4 text-sm text-rose-700 dark:border-rose-900 dark:text-rose-300">
+          <p>Could not load tasks. {tasksQuery.error?.message}</p>
+          <Button size="sm" variant="outline" disabled={tasksQuery.isFetching} onClick={() => tasksQuery.refetch()}>Retry</Button>
+        </div>
+      ) : null}
+      {!tasksQuery.isPending && !tasksQuery.isError && tasks.length === 0 ? (
         <EmptyState icon={CheckSquare} title="No preparation tasks yet" description="Add your first daily goal or follow-up reminder above." />
-      ) : (
+      ) : null}
+      {tasks.length > 0 ? (
         <div className="space-y-2.5">
           {tasks.map((t) => (
             <Card key={t.id}>
               <CardContent className="flex items-center justify-between gap-3 p-4">
                 <label className="flex flex-1 cursor-pointer items-center gap-3">
-                  <Checkbox checked={t.isCompleted} onCheckedChange={() => toggleTask(t)} />
+                  <Checkbox checked={t.isCompleted} disabled={pendingTaskId === t.id} onCheckedChange={() => toggleTask(t)} />
                   <span className={`text-sm font-medium ${t.isCompleted ? 'line-through text-slate-400' : ''}`}>{t.title}</span>
                 </label>
                 <div className="flex items-center gap-2">
                   <Badge variant="outline">{t.category}</Badge>
                   <Badge variant={t.priority === 'URGENT' || t.priority === 'HIGH' ? 'warning' : 'secondary'}>{t.priority}</Badge>
-                  <Button variant="ghost" size="icon-sm" onClick={() => deleteTask(t.id)}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Delete ${t.title}`} disabled={pendingTaskId === t.id} onClick={() => deleteTask(t.id)}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
                 </div>
               </CardContent>
             </Card>
           ))}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

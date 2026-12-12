@@ -24,6 +24,37 @@ Every private endpoint validates: Session -> MFA Step-Up -> RBAC Role -> Resourc
 | Coding & DSA | `GET/POST /api/v1/coding/profiles`, `POST /api/v1/coding/profiles/:id/sync`, `GET /api/v1/coding/statistics`, `GET/POST /api/v1/coding/activity`, `GET/POST /api/v1/dsa` |
 | Resumes & Files | `GET/POST /api/v1/resumes`, `GET/PATCH/DELETE /api/v1/resumes/:id`, `POST /api/v1/resumes/:id/analyze`, `GET /api/v1/files/download` |
 | AI Services | `GET/POST /api/v1/ai/chat`, `POST /api/v1/ai/mock-interview`, `GET/POST/PATCH /api/v1/ai/career-roadmap`, `POST /api/v1/ai/job-match` |
-| Integrations & Email | `GET /api/v1/integrations`, `POST /api/v1/integrations/:provider/connect`, `POST /api/v1/integrations/:provider/sync`, `DELETE /api/v1/integrations/:provider`, `POST /api/v1/email-import` |
+| Integrations & Email | `GET /api/v1/integrations`, `GET /api/v1/integrations/:provider/connect` (OAuth redirect), `GET /api/v1/integrations/:provider/callback` (OAuth callback), `POST /api/v1/integrations/:provider/connect` (manual profile setup), `POST /api/v1/integrations/:provider/sync`, `DELETE /api/v1/integrations/:provider`, `POST /api/v1/email-import` |
 | Placements, CRM, Offers | `GET/POST/PATCH /api/v1/placements`, `GET /api/v1/placements/export`, `GET/POST/PATCH/DELETE /api/v1/networking`, `GET/POST/PATCH/DELETE /api/v1/offers` |
 | Productivity & Admin | `GET/POST/DELETE /api/v1/calendar`, `GET /api/v1/calendar/ics`, `GET/POST/PATCH/DELETE /api/v1/tasks`, `GET /api/v1/analytics`, `GET/PATCH/DELETE /api/v1/notifications`, `GET/PATCH /api/v1/portfolio`, `GET/PATCH /api/v1/admin` |
+
+## Dashboard and list response options
+
+The default requests preserve their original response shapes. The following options use the same authentication and ownership rules.
+
+| Request | Response |
+| --- | --- |
+| `GET /api/v1/analytics?section=summary` | Dashboard KPI values and profile completion |
+| `GET /api/v1/analytics?section=pipeline` | Up to six recent applications and five upcoming pending interviews |
+| `GET /api/v1/analytics?section=charts` | Application activity by month and current status distribution |
+| `GET /api/v1/analytics?section=coding` | Coding statistics and the saved GitHub summary |
+| `GET /api/v1/analytics?section=tasks` | Up to six preparation tasks |
+| `GET /api/v1/analytics?section=insights` | Profile completion, conversion rate, and deadline counts |
+| `GET /api/v1/analytics?section=profile` | Profile completion |
+| `GET /api/v1/analytics?view=report` | Filtered KPIs, metric definitions, and charts |
+| `GET /api/v1/opportunities?view=dashboard` | Up to three visible saved opportunities with a skill match and its primary explanation |
+| `GET /api/v1/opportunities?page=1` | Up to 50 visible saved opportunities, with `page` and `hasMore` in `meta`. Existing search filters apply. |
+| `GET /api/v1/notifications?view=menu` | Up to five recent notifications and the total unread count |
+| `GET /api/v1/applications?view=workspace` | Application tracker fields with the same filters, ordering, and pagination. Full records are available from the default list and the detail endpoint. |
+| `GET /api/v1/calendar?view=workspace` | Event IDs, titles, types, and start times, plus the existing 40-reminder queue with display fields. The ICS export retains the full calendar. |
+| `GET /api/v1/resumes?view=workspace` | Resume cards, printable draft text, file availability, version counts up to 10, and the latest ATS analysis fields. |
+
+The analytics, saved opportunities, and notification GET responses include `Server-Timing` values for authentication and data processing. Successful private JSON responses carry `Cache-Control: no-store`.
+
+`POST /api/v1/integrations/github/sync` accepts `{ "background": true }` for a previously linked handle. With Inngest configured, it returns HTTP 202 and `queued: true`. The worker stores the refreshed snapshot only if the integration still matches the version that was queued. Requests that link a new handle and deployments without Inngest use the existing synchronous response.
+
+GitHub OAuth is the only direct third-party integration currently enabled. The connect route requires an authenticated session and redirects to GitHub with `read:user`, a one-time signed state cookie, and PKCE. The callback validates the same session and state before exchanging the code server-side. Access tokens are encrypted at rest and are never returned by the integrations API. Disconnect clears local credentials and asks GitHub to revoke the app grant. Public GitHub profile sync remains available without OAuth. Calendar `.ics` export, manual LinkedIn profile linking, and the paste-to-import email parser remain available without claiming provider API connections.
+
+Configure a separate GitHub OAuth App for integrations using `GITHUB_INTEGRATION_CLIENT_ID` and `GITHUB_INTEGRATION_CLIENT_SECRET`; do not reuse the GitHub sign-in app because it requires a different callback URL. Set the OAuth App callback to `{BETTER_AUTH_URL}/api/v1/integrations/github/callback` and configure a unique `DATA_ENCRYPTION_KEY` in production.
+
+Setup: create a GitHub OAuth App under Developer Settings, set its homepage to the PlacePilot URL and callback to the URL above, add the integration client ID/secret to the server environment, and restart the app. Generate an encryption key with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and keep it stable across deployments; never expose or commit it.

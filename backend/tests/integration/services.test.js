@@ -9,6 +9,7 @@ import {
   deleteApplication,
 } from '@placepilot/backend/server/services/applications';
 import { computeAnalyticsOverview } from '@placepilot/backend/server/services/analytics';
+import { dashboardSections } from '@placepilot/backend/server/services/dashboard';
 import { scheduleEventReminders, processDueReminders } from '@placepilot/backend/server/services/reminders';
 import { dispatchNotification } from '@placepilot/backend/server/services/notifications';
 import {
@@ -17,6 +18,12 @@ import {
   syncMilestoneToTasks,
   updateCareerRoadmapPlan,
 } from '@placepilot/backend/server/services/roadmap';
+import {
+  assignStepProblemsToSheet,
+  deleteOwnedStudySheet,
+  getDsaWorkspaceData,
+} from '@placepilot/backend/server/services/dsa';
+import { A2Z_CURATED_PROBLEMS } from '@placepilot/backend/constants/dsa-a2z';
 
 describe('Database & Service Integration Tests (placepilot_test)', () => {
   const userAId = `int-user-a-${Date.now()}`;
@@ -68,6 +75,23 @@ describe('Database & Service Integration Tests (placepilot_test)', () => {
     const analytics = await computeAnalyticsOverview(userAId);
     expect(analytics.kpis.totalApplications).toBe(1);
     expect(analytics.kpis.appToInterviewRate).toBe(100);
+    expect(analytics.kpis.avgResponseDays).toBe(0);
+
+    const [summary, pipeline, charts, unrelated, report] = await Promise.all([
+      dashboardSections.summary(userAId, 'summary'),
+      dashboardSections.pipeline(userAId),
+      dashboardSections.charts(userAId),
+      dashboardSections.summary(userBId, 'summary'),
+      computeAnalyticsOverview(userAId, { company: 'TESTSCALE' }, { includeWidgets: false }),
+    ]);
+    expect(analytics.kpis).toMatchObject(summary);
+    expect(pipeline.recentApplications).toEqual([{
+      id: app.id, companyName: 'TestScale Corp', jobTitle: 'SDE I', status: 'TECHNICAL_INTERVIEW',
+    }]);
+    expect(analytics.charts).toMatchObject(charts);
+    expect(unrelated.totalApplications).toBe(0);
+    expect(report.kpis).toEqual(analytics.kpis);
+    expect(report.widgets).toBeUndefined();
 
     await deleteApplication(userAId, app.id);
     expect(await prisma.calendarEvent.findFirst({ where: linkedEvent })).toBeNull();
@@ -184,6 +208,33 @@ describe('Database & Service Integration Tests (placepilot_test)', () => {
     expect(firstSync.createdCount).toBe(2);
     expect(repeatSync.createdCount).toBe(0);
     expect(repeatSync.alreadySyncedCount).toBe(2);
+  });
+
+  it('auto-seeds A2Z DSA curriculum, recommends starter problems, assigns steps to sheets, and isolates ownership', async () => {
+    const workspace = await getDsaWorkspaceData(userAId);
+    expect(workspace.steps.length).toBe(18);
+    expect(workspace.summary.curatedTotal).toBe(A2Z_CURATED_PROBLEMS.length);
+    expect(workspace.recommendations.items.length).toBeGreaterThanOrEqual(3);
+    expect(workspace.recommendations.items[0].stepNumber).toBe(1);
+
+    const sheet = await prisma.studySheet.create({
+      data: { userId: userAId, title: 'Step 2 Sorting Sprint', dailyTarget: 2 },
+    });
+
+    await expect(
+      assignStepProblemsToSheet({ userId: userBId, sheetId: sheet.id, stepNumber: 2 })
+    ).rejects.toThrow();
+
+    const assigned = await assignStepProblemsToSheet({ userId: userAId, sheetId: sheet.id, stepNumber: 2 });
+    expect(assigned.assignedCount).toBeGreaterThanOrEqual(5);
+
+    const afterAssign = await getDsaWorkspaceData(userAId);
+    const createdSheet = afterAssign.studySheets.find((s) => s.id === sheet.id);
+    expect(createdSheet.totalProblems).toBe(assigned.assignedCount);
+
+    await expect(deleteOwnedStudySheet({ userId: userBId, sheetId: sheet.id })).rejects.toThrow();
+    await deleteOwnedStudySheet({ userId: userAId, sheetId: sheet.id });
+    expect(await prisma.studySheet.findUnique({ where: { id: sheet.id } })).toBeNull();
   });
 
   it('registers user via Better Auth handler and enforces non-admin role', async () => {

@@ -1,4 +1,4 @@
-import { requirePageSession } from '@placepilot/backend/lib/session';
+import { requirePageSession } from '@/lib/page-session';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { OnboardingWizard } from '@/features/onboarding/onboarding-wizard';
 

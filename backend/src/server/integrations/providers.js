@@ -1,10 +1,14 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { getProviderCapabilities } from '@placepilot/backend/config/env';
-import { encryptSecret, decryptSecret } from '@placepilot/backend/lib/encryption';
+import { decryptSecret } from '@placepilot/backend/lib/encryption';
 import { cacheGet, cacheSet, cacheDel } from '@placepilot/backend/lib/redis';
 import { AppError } from '@placepilot/backend/lib/errors';
 import { INTEGRATION_STATES } from '@placepilot/backend/constants';
+import {
+  resolveGitHubAccessToken,
+  revokeGitHubAuthorization,
+} from '@placepilot/backend/server/integrations/oauth';
 
 const integrationResultFields = {
   id: true, provider: true, status: true, externalUsername: true, profileUrl: true,
@@ -19,73 +23,58 @@ export const INTEGRATION_REGISTRY = [
     description: 'Sync public repositories, language breakdown, stars/forks, and README summaries.',
     oauthSupported: true,
     manualSupported: true,
-    minimalScopes: ['read:user', 'user:email'],
+    minimalScopes: ['read:user'],
   },
   {
     provider: 'linkedin',
     name: 'LinkedIn',
     category: 'Professional Identity',
-    description: 'OpenID Connect identity linking and profile URL integration.',
-    oauthSupported: true,
+    description: 'Save a public LinkedIn profile URL to your private PlacePilot profile.',
+    oauthSupported: false,
     manualSupported: true,
-    minimalScopes: ['openid', 'profile', 'email'],
+    minimalScopes: [],
   },
   {
     provider: 'google_calendar',
     name: 'Google Calendar',
     category: 'Calendar & Reminders',
-    description: 'Sync interviews and application deadlines to Google Calendar (ICS fallback always available).',
-    oauthSupported: true,
+    description: 'Export your interviews and application deadlines as an ICS file to import into Google Calendar.',
+    oauthSupported: false,
     manualSupported: true,
-    minimalScopes: ['https://www.googleapis.com/auth/calendar.events'],
+    minimalScopes: [],
   },
   {
     provider: 'microsoft_calendar',
     name: 'Microsoft Outlook Calendar',
     category: 'Calendar & Reminders',
-    description: 'Sync placement interviews and assessments with Microsoft Outlook Calendar.',
-    oauthSupported: true,
+    description: 'Export your interviews and application deadlines as an ICS file to import into Outlook Calendar.',
+    oauthSupported: false,
     manualSupported: true,
-    minimalScopes: ['Calendars.ReadWrite'],
+    minimalScopes: [],
   },
   {
     provider: 'gmail',
     name: 'Gmail Import',
     category: 'Email Intelligence',
-    description: 'Optional read-only detection of interview/OA invitations (manual paste always supported).',
-    oauthSupported: true,
+    description: 'Import interview and assessment details by pasting email content into the private email parser.',
+    oauthSupported: false,
     manualSupported: true,
-    minimalScopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+    minimalScopes: [],
   },
   {
     provider: 'outlook',
     name: 'Microsoft Outlook Mail',
     category: 'Email Intelligence',
-    description: 'Optional read-only mail scan for placement status updates.',
-    oauthSupported: true,
+    description: 'Import interview and assessment details by pasting email content into the private email parser.',
+    oauthSupported: false,
     manualSupported: true,
-    minimalScopes: ['Mail.Read'],
+    minimalScopes: [],
   },
 ];
 
 function isProviderEnvConfigured(provider) {
   const caps = getProviderCapabilities();
-  switch (provider) {
-    case 'github':
-      return caps.githubOAuth;
-    case 'linkedin':
-      return caps.linkedinOAuth;
-    case 'google_calendar':
-      return caps.googleOAuth;
-    case 'gmail':
-      return caps.googleOAuth && caps.emailSyncEnabled;
-    case 'microsoft_calendar':
-      return caps.microsoftOAuth;
-    case 'outlook':
-      return caps.microsoftOAuth && caps.emailSyncEnabled;
-    default:
-      return false;
-  }
+  return provider === 'github' && caps.githubIntegrationOAuth;
 }
 
 export async function listUserIntegrations(userId) {
@@ -114,7 +103,9 @@ export async function listUserIntegrations(userId) {
       externalUsername: rec?.externalUsername || null,
       profileUrl: rec?.profileUrl || null,
       privateAccessOptIn: rec?.privateAccessOptIn || false,
-      lastSyncedAt: rec?.lastSyncedAt || null,
+      lastSyncedAt: rec?.provider === 'linkedin' && rec.status === INTEGRATION_STATES.MANUAL_PROFILE
+        ? null
+        : rec?.lastSyncedAt || null,
       lastError: rec?.lastError || null,
       cachedSnapshot: rec?.cachedSnapshot || null,
       recentLogs: rec?.syncLogs || [],
@@ -129,7 +120,7 @@ export async function fetchGitHubPublicProfile(username, accessToken = null) {
   }
 
   const cacheKey = `gh:public:${cleanUsername}`;
-  const cached = await cacheGet(cacheKey);
+  const cached = accessToken ? null : await cacheGet(cacheKey);
   if (cached) return { ...cached, fromCache: true };
 
   const headers = {
@@ -143,6 +134,9 @@ export async function fetchGitHubPublicProfile(username, accessToken = null) {
     fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}/repos?sort=updated&per_page=30`, { headers, signal: AbortSignal.timeout(8000) }),
   ]);
 
+  if ([userRes.status, reposRes.status].includes(401)) {
+    throw new AppError('GitHub authorization has expired or was revoked. Reconnect GitHub to continue syncing.', 401, 'GITHUB_AUTH_EXPIRED');
+  }
   if (userRes.status === 404) {
     throw new AppError(`GitHub user "${cleanUsername}" was not found`, 404, 'GITHUB_USER_NOT_FOUND');
   }
@@ -218,7 +212,7 @@ export async function fetchGitHubRepoReadme(fullName, accessToken = null) {
     'User-Agent': 'PlacePilot-AI/1.0',
     ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
   };
-  const res = await fetch(`https://api.github.com/repos/${fullName}/readme`, { headers });
+  const res = await fetch(`https://api.github.com/repos/${fullName}/readme`, { headers, signal: AbortSignal.timeout(8000) });
   if (res.status === 404) return { content: 'No README found in this repository.' };
   if (!res.ok) {
     throw new AppError('Unable to retrieve repository README from GitHub', 502, 'GITHUB_PROVIDER_ERROR');
@@ -228,6 +222,13 @@ export async function fetchGitHubRepoReadme(fullName, accessToken = null) {
 }
 
 export async function connectOrSyncIntegration(userId, provider, payload = {}) {
+  if (!INTEGRATION_REGISTRY.some((item) => item.provider === provider)) {
+    throw new AppError('This integration provider is not available.', 404, 'PROVIDER_NOT_FOUND');
+  }
+  if (!['github', 'linkedin'].includes(provider)) {
+    throw new AppError('This provider does not currently support a direct connection.', 501, 'PROVIDER_UNSUPPORTED');
+  }
+
   if (provider === 'github') {
     const username = payload.username?.trim();
     if (!username) {
@@ -236,8 +237,14 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
 
     const existing = await prisma.connectedIntegration.findUnique({
       where: { userId_provider: { userId, provider: 'github' } },
+      select: {
+        id: true,
+        encryptedAccessToken: true,
+        encryptedRefreshToken: true,
+        tokenExpiresAt: true,
+      },
     });
-    const token = existing?.encryptedAccessToken ? decryptSecret(existing.encryptedAccessToken) : null;
+    const token = await resolveGitHubAccessToken(userId, existing);
 
     await prisma.connectedIntegration.upsert({
       where: { userId_provider: { userId, provider: 'github' } },
@@ -259,7 +266,7 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
           status: token ? INTEGRATION_STATES.CONNECTED : INTEGRATION_STATES.MANUAL_PROFILE,
           externalUsername: snapshot.username,
           profileUrl: snapshot.profileUrl,
-          privateAccessOptIn: Boolean(payload.privateAccessOptIn && token),
+          privateAccessOptIn: false,
           cachedSnapshot: snapshot,
           lastSyncedAt: new Date(),
           lastError: null,
@@ -279,7 +286,7 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
       const failed = await prisma.connectedIntegration.update({
         where: { userId_provider: { userId, provider: 'github' } },
         data: {
-          status: INTEGRATION_STATES.SYNC_FAILED,
+          status: err.code === 'GITHUB_AUTH_EXPIRED' ? INTEGRATION_STATES.AUTH_EXPIRED : INTEGRATION_STATES.SYNC_FAILED,
           lastError: err.message,
         },
       });
@@ -312,7 +319,7 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
         profileUrl,
         externalUsername,
         status,
-        lastSyncedAt: new Date(),
+        lastSyncedAt: null,
         lastError: null,
       },
       create: {
@@ -321,68 +328,102 @@ export async function connectOrSyncIntegration(userId, provider, payload = {}) {
         profileUrl,
         externalUsername,
         status,
-        lastSyncedAt: new Date(),
+        lastSyncedAt: null,
       },
     });
   }
 
-  // Other OAuth providers cannot be faked if credentials are absent
-  if (!isProviderEnvConfigured(provider)) {
-    throw new AppError(
-      `Provider "${provider}" requires OAuth credentials in environment configuration before connecting.`,
-      400,
-      'PROVIDER_NOT_CONFIGURED'
-    );
-  }
+  throw new AppError('This provider does not currently support a direct connection.', 501, 'PROVIDER_UNSUPPORTED');
+}
 
-  const existing = await prisma.connectedIntegration.findUnique({
-    where: { userId_provider: { userId, provider } },
-    select: { encryptedAccessToken: true, tokenExpiresAt: true },
+export async function refreshGitHubSnapshot(userId, integrationId, version) {
+  const where = { id: integrationId, userId, provider: 'github' };
+  const integration = await prisma.connectedIntegration.findFirst({
+    where: { ...where, updatedAt: new Date(version) },
+    select: {
+      id: true,
+      externalUsername: true,
+      encryptedAccessToken: true,
+      encryptedRefreshToken: true,
+      tokenExpiresAt: true,
+      status: true,
+    },
   });
-  if (!payload.accessToken && (!existing?.encryptedAccessToken || (existing.tokenExpiresAt && existing.tokenExpiresAt <= new Date()))) {
-    throw new AppError('This integration requires a valid provider access token', 400, 'OAUTH_REQUIRED');
+  if (!integration?.externalUsername || integration.status === INTEGRATION_STATES.DISCONNECTED) return { skipped: true };
+
+  const token = await resolveGitHubAccessToken(userId, integration);
+  const current = await prisma.connectedIntegration.findFirst({
+    where,
+    select: { externalUsername: true, status: true, updatedAt: true },
+  });
+  if (!current || current.status === INTEGRATION_STATES.DISCONNECTED ||
+      current.externalUsername !== integration.externalUsername) {
+    return { skipped: true };
   }
-  const encryptedAccessToken = payload.accessToken ? encryptSecret(payload.accessToken) : undefined;
-  return prisma.connectedIntegration.upsert({
-    where: { userId_provider: { userId, provider } },
-    select: integrationResultFields,
-    update: {
-      status: INTEGRATION_STATES.CONNECTED,
-      ...(encryptedAccessToken ? { encryptedAccessToken } : {}),
+  const snapshot = await fetchGitHubPublicProfile(current.externalUsername, token);
+  const { count } = await prisma.connectedIntegration.updateMany({
+    where: { ...where, updatedAt: current.updatedAt },
+    data: {
+      status: token ? INTEGRATION_STATES.CONNECTED : INTEGRATION_STATES.MANUAL_PROFILE,
+      cachedSnapshot: snapshot,
       lastSyncedAt: new Date(),
       lastError: null,
     },
-    create: {
-      userId,
-      provider,
-      status: INTEGRATION_STATES.CONNECTED,
-      ...(encryptedAccessToken ? { encryptedAccessToken } : {}),
-      lastSyncedAt: new Date(),
-    },
   });
+  return { skipped: count === 0 };
 }
 
 export async function disconnectIntegration(userId, provider) {
+  if (!INTEGRATION_REGISTRY.some((item) => item.provider === provider)) {
+    throw new AppError('This integration provider is not available.', 404, 'PROVIDER_NOT_FOUND');
+  }
   const existing = await prisma.connectedIntegration.findUnique({
     where: { userId_provider: { userId, provider } },
   });
   if (!existing) return { disconnected: true };
 
+  let providerRevoked = true;
+  if (provider === 'github' && existing.encryptedAccessToken) {
+    try {
+      providerRevoked = await revokeGitHubAuthorization(decryptSecret(existing.encryptedAccessToken)) === true;
+    } catch (error) {
+      providerRevoked = false;
+      console.warn('[integrations] GitHub token revocation could not be confirmed:', error.message);
+    }
+  }
+
   if (existing.externalUsername && provider === 'github') {
     await cacheDel(`gh:public:${existing.externalUsername}`);
   }
 
-  await prisma.connectedIntegration.update({
-    where: { id: existing.id },
-    data: {
-      status: INTEGRATION_STATES.DISCONNECTED,
-      encryptedAccessToken: null,
-      encryptedRefreshToken: null,
-      tokenExpiresAt: null,
-      privateAccessOptIn: false,
-    },
-  });
-  return { disconnected: true, provider };
+  await prisma.$transaction([
+    prisma.connectedIntegration.update({
+      where: { id: existing.id },
+      data: {
+        status: INTEGRATION_STATES.DISCONNECTED,
+        externalUserId: null,
+        externalUsername: null,
+        profileUrl: null,
+        scopes: [],
+        encryptedAccessToken: null,
+        encryptedRefreshToken: null,
+        tokenExpiresAt: null,
+        privateAccessOptIn: false,
+        cachedSnapshot: null,
+        lastSyncedAt: null,
+        lastError: null,
+      },
+    }),
+    prisma.securityEvent.create({
+      data: {
+        userId,
+        eventType: 'INTEGRATION_DISCONNECTED',
+        severity: 'INFO',
+        metadata: { provider, providerRevoked },
+      },
+    }),
+  ]);
+  return { disconnected: true, provider, providerRevoked };
 }
 
 /**
@@ -455,4 +496,20 @@ export async function syncCodeforcesProfile(username) {
   };
   await cacheSet(cacheKey, snapshot, 120);
   return snapshot;
+}
+
+/**
+ * Matches a canonical external problem URL against the curated curriculum catalog
+ * so verified problem links reconcile cleanly without scraping private pages.
+ */
+export async function matchExternalSubmissionToCatalog(problemUrl, platform = null) {
+  const { extractProblemSlug, A2Z_SLUG_TO_PROBLEM_ID, A2Z_META_BY_ID } = await import(
+    '@placepilot/backend/constants/dsa-a2z'
+  );
+  const slugKey = extractProblemSlug(problemUrl, platform);
+  if (!slugKey) return null;
+  const matchedId = A2Z_SLUG_TO_PROBLEM_ID.get(slugKey);
+  if (!matchedId) return null;
+  const meta = A2Z_META_BY_ID.get(matchedId);
+  return meta ? { problemId: matchedId, title: meta.title, stepNumber: meta.stepNumber } : null;
 }

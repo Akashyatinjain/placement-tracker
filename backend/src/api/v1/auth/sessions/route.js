@@ -52,6 +52,7 @@ export async function GET(request) {
 
     return apiSuccess({
       currentSessionId: ctx.session.id,
+      twoFactorEnabled: Boolean(ctx.user.twoFactorEnabled),
       sessions,
       accounts,
       passkeys,

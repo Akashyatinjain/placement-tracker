@@ -38,6 +38,10 @@ const OPENAPI_SPEC = {
     '/opportunities': { get: { summary: 'Discover opportunities with filters and match scores', tags: ['Opportunities'] } },
     '/opportunities/live': { get: { summary: 'Search current openings from public employer job boards', tags: ['Opportunities'] } },
     '/opportunities/import': { post: { summary: 'Import or manually save a job opportunity with SSRF URL verification', tags: ['Opportunities'] } },
+    '/opportunities/{id}': {
+      get: { summary: 'Read a visible opportunity', tags: ['Opportunities'] },
+      delete: { summary: 'Remove a personally saved opportunity from the active list', tags: ['Opportunities'] },
+    },
     '/opportunities/{id}/match': { post: { summary: 'Compute explainable skill & preference alignment for opportunity', tags: ['Opportunities'] } },
     '/interviews': {
       get: { summary: 'List scheduled interviews and question bank / mock history', tags: ['Interviews'] },
@@ -58,9 +62,33 @@ const OPENAPI_SPEC = {
       post: { summary: 'Record daily coding problem activity', tags: ['Coding'] },
     },
     '/dsa': {
-      get: { summary: 'List curated & personal DSA problems, study sheets, and spaced repetition due items', tags: ['DSA'] },
-      post: { summary: 'Create/delete personal DSA problems, create study sheets, or update problem progress', tags: ['DSA'] },
+      get: { summary: 'Get fast DSA overview (KPIs, 18-step summaries, adaptive recommendations, readiness, analytics snapshots, sheets, today revisions & study goal)', tags: ['DSA'] },
+      post: { summary: 'Create custom problems, update 8-status progress + attempt history, manage sheets, rate revisions, or match external problem URLs', tags: ['DSA'] },
     },
+    '/dsa/curriculum': {
+      get: { summary: 'Paginated & filterable query across all 468+ A2Z steps, topics, difficulties, statuses, and platforms', tags: ['DSA'] },
+    },
+    '/dsa/problems/{id}': {
+      get: { summary: 'Lazy-loaded full problem detail including 4-level progressive hints, approach notes, attempt timeline, and revision history', tags: ['DSA'] },
+      patch: { summary: 'Save structured personal notes, approach, edge cases, complexity, reference snippet, and bookmark flag', tags: ['DSA'] },
+      delete: { summary: 'Delete an owned custom problem', tags: ['DSA'] },
+    },
+    '/dsa/revisions': {
+      get: { summary: 'Spaced-repetition queues (overdue, due today, upcoming, mastered, weak topics, review history)', tags: ['DSA'] },
+      post: { summary: 'Record spaced-repetition recall rating and compute next interval dynamically', tags: ['DSA'] },
+    },
+    '/dsa/sheets': {
+      get: { summary: 'List owned custom study sheets with difficulty/progress breakdowns', tags: ['DSA'] },
+      post: { summary: 'Create, rename, duplicate, add/remove problems, add external URL problems, assign steps, or delete study sheets', tags: ['DSA'] },
+    },
+    '/dsa/planner': {
+      get: { summary: 'Fetch DSA study goal preferences and multi-day adaptive study schedule', tags: ['DSA'] },
+      put: { summary: 'Update study goals, target dates, daily minutes, and spaced-repetition intervals then regenerate schedule', tags: ['DSA'] },
+      post: { summary: 'Generate schedule, toggle task item completion, or rebalance missed past tasks forward', tags: ['DSA'] },
+    },
+    '/dsa/readiness': { get: { summary: 'Explainable DSA readiness score breakdown with strong/weak/not-started topics', tags: ['DSA'] } },
+    '/dsa/analytics': { get: { summary: '84-day coding activity heatmap, difficulty chart, weekly/monthly consistency, and curriculum phase completion', tags: ['DSA'] } },
+    '/dsa/export': { get: { summary: 'Export real progress, curriculum roadmap, revisions, planner, sheets, or topic report as CSV, Markdown, or PDF', tags: ['DSA'] } },
     '/resumes': {
       get: { summary: 'List user resumes, versions, and analyses', tags: ['Resumes'] },
       post: { summary: 'Create structured resume or upload private PDF/DOCX file', tags: ['Resumes'] },
@@ -83,8 +111,12 @@ const OPENAPI_SPEC = {
       delete: { summary: 'Delete an owned career roadmap or milestone', tags: ['AI'] },
     },
     '/ai/job-match': { post: { summary: 'Analyze profile or resume fit against a pasted job description', tags: ['AI'] } },
-    '/integrations': { get: { summary: 'List integration statuses across GitHub, LinkedIn, Google, Microsoft', tags: ['Integrations'] } },
-    '/integrations/{provider}/connect': { post: { summary: 'Connect or save manual integration profile', tags: ['Integrations'] } },
+    '/integrations': { get: { summary: 'List user integration statuses and capabilities', tags: ['Integrations'] } },
+    '/integrations/{provider}/connect': {
+      get: { summary: 'Start a configured provider OAuth flow', tags: ['Integrations'] },
+      post: { summary: 'Save a supported manual integration profile', tags: ['Integrations'] },
+    },
+    '/integrations/{provider}/callback': { get: { summary: 'Validate OAuth state and complete provider authorization', tags: ['Integrations'] } },
     '/integrations/{provider}/sync': { post: { summary: 'Sync integration snapshot', tags: ['Integrations'] } },
     '/integrations/{provider}': { delete: { summary: 'Disconnect integration and clear stored tokens', tags: ['Integrations'] } },
     '/offers': {

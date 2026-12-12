@@ -2,7 +2,7 @@ import { auth } from '@placepilot/backend/lib/auth';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { DEFAULT_CURRENCY, DEFAULT_LOCALE, DEFAULT_TIMEZONE } from '@placepilot/backend/constants';
 
-export async function getSessionContext(requestHeaders = null) {
+export async function getSessionContext(requestHeaders = null, { includeWorkspace = true } = {}) {
   let hdrs = requestHeaders;
   if (!hdrs) {
     const { headers } = await import('next/headers.js');
@@ -26,7 +26,7 @@ export async function getSessionContext(requestHeaders = null) {
       onboardingCompleted: true,
       isSuspended: true,
       deletedAt: true,
-      userPreference: {
+      userPreference: includeWorkspace ? {
         select: {
           timezone: true,
           locale: true,
@@ -35,15 +35,15 @@ export async function getSessionContext(requestHeaders = null) {
           aiDataConsent: true,
           dashboardWidgets: true,
         },
-      },
-      institutionMemberships: {
+      } : false,
+      institutionMemberships: includeWorkspace ? {
         where: { isAuthorized: true },
         select: {
           institutionId: true,
           role: true,
           institution: { select: { id: true, name: true, code: true } },
         },
-      },
+      } : false,
     },
   });
 
@@ -84,9 +84,9 @@ export async function getSessionContext(requestHeaders = null) {
   };
 }
 
-export async function requirePageSession({ allowedRoles = null, allowIncompleteOnboarding = true } = {}) {
+export async function requirePageSession({ allowedRoles = null, allowIncompleteOnboarding = true } = {}, readContext = getSessionContext) {
   const { redirect } = await import('next/navigation.js');
-  const ctx = await getSessionContext();
+  const ctx = await readContext();
   if (!ctx) {
     redirect('/sign-in');
   }

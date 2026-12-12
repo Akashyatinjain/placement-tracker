@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { fetchApiData } from '@/lib/api-query';
+import { useDebouncedJobSearch } from '@/features/jobs/job-queries';
+import dynamic from 'next/dynamic';
 import { BarChart3, Download, Printer } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -12,23 +14,25 @@ import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
 import { APPLICATION_STATUSES, APPLICATION_STATUS_META } from '@placepilot/backend/constants';
 
+const SourceEffectivenessChart = dynamic(() => import('./charts').then((module) => module.SourceEffectivenessChart), { ssr: false });
+const SkillDemandChart = dynamic(() => import('./charts').then((module) => module.SkillDemandChart), { ssr: false });
+
 export default function AnalyticsPage() {
   const [company, setCompany] = useState('');
   const [status, setStatus] = useState('ALL');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const companyFilter = useDebouncedJobSearch(company);
 
   const analyticsQuery = useQuery({
-    queryKey: ['analytics-page', company, status, from, to],
-    queryFn: async () => {
-      const p = new URLSearchParams();
-      if (company) p.set('company', company);
+    queryKey: ['dashboard-analytics', 'full', companyFilter, status, from, to],
+    queryFn: ({ signal }) => {
+      const p = new URLSearchParams({ view: 'report' });
+      if (companyFilter) p.set('company', companyFilter);
       if (status !== 'ALL') p.set('status', status);
       if (from) p.set('from', from);
       if (to) p.set('to', to);
-      const res = await fetch(`/api/v1/analytics?${p.toString()}`);
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data;
+      return fetchApiData(`/api/v1/analytics?${p}`, { signal });
     },
   });
 
@@ -68,6 +72,13 @@ export default function AnalyticsPage() {
         <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
       </div>
 
+      {analyticsQuery.isPending ? <p role="status" className="text-sm text-slate-500">Loading analytics…</p> : null}
+      {analyticsQuery.isError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 p-4 text-sm text-rose-700 dark:border-rose-900 dark:text-rose-300">
+          <p>Could not load analytics. {analyticsQuery.error?.message}</p>
+          <Button size="sm" variant="outline" disabled={analyticsQuery.isFetching} onClick={() => analyticsQuery.refetch()}>Retry</Button>
+        </div>
+      ) : null}
       {kpis ? (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -84,16 +95,7 @@ export default function AnalyticsPage() {
                 {(data?.charts?.sourceEffectiveness || []).length === 0 ? (
                   <EmptyState icon={BarChart3} title="No source data yet" description="Submit applications to compare LinkedIn, Career Pages, and Referrals." />
                 ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={data.charts.sourceEffectiveness}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="source" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="total" name="Total" fill="#4F46E5" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="interviews" name="Interviews" fill="#7C3AED" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <SourceEffectivenessChart data={data.charts.sourceEffectiveness} />
                 )}
               </CardContent>
             </Card>
@@ -104,15 +106,7 @@ export default function AnalyticsPage() {
                 {(data?.charts?.skillDemand || []).length === 0 ? (
                   <EmptyState icon={BarChart3} title="No skill tags yet" description="Tag required skills on applications to see skill demand." />
                 ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={data.charts.skillDemand} layout="vertical" margin={{ left: 10 }}>
-                      <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                      <XAxis type="number" allowDecimals={false} />
-                      <YAxis type="category" dataKey="skill" width={100} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="demandCount" name="Mentions" fill="#059669" radius={[0, 4, 4, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <SkillDemandChart data={data.charts.skillDemand} />
                 )}
               </CardContent>
             </Card>

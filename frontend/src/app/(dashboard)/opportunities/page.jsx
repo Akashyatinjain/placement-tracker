@@ -1,10 +1,11 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'sonner';
-import { BookmarkPlus, CheckCircle2, Compass, ExternalLink, Plus, Search, ShieldCheck, XCircle } from 'lucide-react';
+import { BookmarkPlus, CheckCircle2, Compass, ExternalLink, Plus, Search, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,12 +44,13 @@ export default function OpportunitiesPage() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
   const [workMode, setWorkMode] = useState('ALL');
+  const [page, setPage] = useState(1);
   const [importOpen, setImportOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState(emptyOpportunity);
 
   const oppsQuery = useQuery({
-    ...savedJobsQuery({ search: useDebouncedJobSearch(search), category, workMode }),
+    ...savedJobsQuery({ search: useDebouncedJobSearch(search), category, workMode, page }),
     enabled: tab === 'saved',
   });
 
@@ -77,7 +79,19 @@ export default function OpportunitiesPage() {
       toast.success(`Saved ${opportunity.companyName} · ${opportunity.title} to your Application Tracker`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['applications'] }),
-        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] }),
+        invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts'),
+      ]);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
+  const removeSaved = useMutation({
+    mutationFn: (id) => requestJobData(`/api/v1/opportunities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      toast.success('Removed from saved opportunities');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['opportunities'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-opps'] }),
       ]);
     },
     onError: (error) => toast.error(error.message),
@@ -125,6 +139,7 @@ export default function OpportunitiesPage() {
       setSearch('');
       setCategory('ALL');
       setWorkMode('ALL');
+      setPage(1);
       dispatch(setOpportunitiesTab('saved'));
       queryClient.invalidateQueries({ queryKey: ['opportunities'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-opps'] });
@@ -160,9 +175,9 @@ export default function OpportunitiesPage() {
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
         <div className="relative flex-1 min-w-[220px]">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search role, company, or stack..." className="pl-8" />
+          <Input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search role, company, or stack..." className="pl-8" />
         </div>
-        <Select value={category} onValueChange={setCategory}>
+        <Select value={category} onValueChange={(value) => { setCategory(value); setPage(1); }}>
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="ALL">All Categories</SelectItem>
@@ -170,7 +185,7 @@ export default function OpportunitiesPage() {
             <SelectItem value="OFF_CAMPUS">Off-Campus</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={workMode} onValueChange={setWorkMode}>
+        <Select value={workMode} onValueChange={(value) => { setWorkMode(value); setPage(1); }}>
           <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="ALL">All Modes</SelectItem>
@@ -183,7 +198,7 @@ export default function OpportunitiesPage() {
 
       {oppsQuery.isPending || (oppsQuery.isError && !oppsQuery.data) ? (
         <JobListStatus query={oppsQuery} label="saved opportunities" />
-      ) : (oppsQuery.data || []).length === 0 ? (
+      ) : (oppsQuery.data?.data || []).length === 0 ? (
         <EmptyState
           icon={Compass}
           title="No opportunities match your filters"
@@ -192,7 +207,7 @@ export default function OpportunitiesPage() {
         />
       ) : (
         <div className="grid gap-5 lg:grid-cols-2">
-          {(oppsQuery.data || []).map((opp) => (
+          {(oppsQuery.data?.data || []).map((opp) => (
             <Card key={opp.id} className="flex flex-col justify-between">
               <CardHeader>
                 <div className="flex items-start justify-between gap-3">
@@ -254,6 +269,17 @@ export default function OpportunitiesPage() {
                     <Button size="sm" disabled={addToTracker.isPending} onClick={() => addToTracker.mutate(opp)}>
                       <BookmarkPlus className="h-3.5 w-3.5" /> Save to Tracker
                     </Button>
+                      {opp.createdByUserId ? (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={`Remove saved opportunity ${opp.title}`}
+                          disabled={removeSaved.isPending || addToTracker.isPending}
+                          onClick={() => removeSaved.mutate(opp.id)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      ) : null}
                   </div>
                 </div>
               </CardContent>
@@ -261,6 +287,13 @@ export default function OpportunitiesPage() {
           ))}
         </div>
       )}
+          {(page > 1 || oppsQuery.data?.meta?.hasMore) && (
+            <div className="flex items-center justify-end gap-3">
+              <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+              <span className="text-xs text-slate-500">Page {page}</span>
+              <Button size="sm" variant="outline" disabled={!oppsQuery.data?.meta?.hasMore} onClick={() => setPage((value) => value + 1)}>Next</Button>
+            </div>
+          )}
         </TabsContent>
       </Tabs>
 

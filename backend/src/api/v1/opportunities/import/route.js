@@ -6,6 +6,22 @@ import { opportunityImportSchema } from '@placepilot/backend/server/validators/c
 import { resolveAndVerifyPublicUrl } from '@placepilot/backend/utils/url-safety';
 import { hashSha256 } from '@placepilot/backend/lib/encryption';
 
+async function reuseOpportunity(existing, userId) {
+  if (existing.isActive) {
+    return apiSuccess({
+      opportunity: existing,
+      duplicateDetected: true,
+      message: 'Already in your opportunities.',
+    });
+  }
+
+  const opportunity = await prisma.jobOpportunity.update({
+    where: { id: existing.id, createdByUserId: userId },
+    data: { isActive: true },
+  });
+  return apiSuccess({ opportunity, duplicateDetected: false });
+}
+
 export async function POST(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'opps-import' });
@@ -30,11 +46,7 @@ export async function POST(request) {
       OR: [{ dedupeKey }, { dedupeKey: `opp-${hashSha256(dedupeBasis).slice(0, 24)}` }],
     } });
     if (existing) {
-      return apiSuccess({
-        opportunity: existing,
-        duplicateDetected: true,
-        message: 'Already in your opportunities.',
-      });
+      return await reuseOpportunity(existing, ctx.user.id);
     }
 
     const created = await prisma.jobOpportunity.create({
@@ -63,7 +75,7 @@ export async function POST(request) {
     });
     if (!created) {
       const opportunity = await prisma.jobOpportunity.findUniqueOrThrow({ where: { dedupeKey, createdByUserId: ctx.user.id } });
-      return apiSuccess({ opportunity, duplicateDetected: true, message: 'Already in your opportunities.' });
+      return await reuseOpportunity(opportunity, ctx.user.id);
     }
 
     return apiSuccess({ opportunity: created, duplicateDetected: false }, undefined, 201);

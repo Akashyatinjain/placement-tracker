@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -42,10 +43,14 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
-import { setCommandPaletteOpen, setMobileMenuOpen, toggleSidebar } from '@/stores/workspace-store';
+import { setCommandPaletteOpen, setMobileMenuOpen, toggleCommandPalette, toggleSidebar } from '@/stores/workspace-store';
 import { WorkspaceProvider } from '@/components/layout/workspace-provider';
 import { jobQueryForRoute } from '@/features/jobs/job-queries';
-import { authClient } from '@/lib/auth-client';
+import { dashboardQuery, DEFAULT_WIDGET_VISIBILITY, summarySection } from '@/features/dashboard/dashboard-queries';
+import { dsaOverviewQuery } from '@/features/dsa/dsa-queries';
+import { fetchApiData } from '@/lib/api-query';
+import { clearWorkspaceSession } from '@/lib/workspace-sign-out';
+import { QueryProvider } from '@/components/shared/query-provider';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -57,7 +62,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { CommandPalette } from '@/components/layout/command-palette';
+const CommandPalette = dynamic(() => import('@/components/layout/command-palette').then((module) => module.CommandPalette), { ssr: false });
 
 const NAV_GROUPS = [
   {
@@ -113,14 +118,29 @@ const NAV_GROUPS = [
   },
 ];
 
-function SidebarNavList({ roleGroups, pathname, compact = false, onNavigate }) {
+function SidebarNavList({ roleGroups, pathname, dashboardWidgets, compact = false, onNavigate }) {
   const queryClient = useQueryClient();
   const store = useStore();
+  const router = useRouter();
+  const prefetchTimer = useRef(null);
+  useEffect(() => () => clearTimeout(prefetchTimer.current), []);
 
-  function prefetchJobs(path) {
+  function prefetchOnIntent(path) {
+    clearTimeout(prefetchTimer.current);
     if (path === pathname) return;
-    const query = jobQueryForRoute(path, store.getState().workspace);
-    if (query) void queryClient.prefetchQuery(query);
+    prefetchTimer.current = setTimeout(() => {
+      router.prefetch(path);
+      if (path === '/dashboard') {
+        const widgets = queryClient.getQueryData(['dashboard-widgets']) ?? { ...DEFAULT_WIDGET_VISIBILITY, ...dashboardWidgets };
+        void queryClient.prefetchQuery(dashboardQuery(summarySection(widgets)));
+        if (widgets.pipelineAndInterviews) void queryClient.prefetchQuery(dashboardQuery('pipeline'));
+      } else if (path === '/dsa') {
+        void queryClient.prefetchQuery(dsaOverviewQuery);
+      } else {
+        const query = jobQueryForRoute(path, store.getState().workspace);
+        if (query) void queryClient.prefetchQuery(query);
+      }
+    }, 150);
   }
 
   return (
@@ -141,14 +161,22 @@ function SidebarNavList({ roleGroups, pathname, compact = false, onNavigate }) {
                 item.href !== '/interviews');
             const exactInterviewActive = item.href === '/interviews' && pathname === '/interviews';
             const isSelected = active || exactInterviewActive;
+            const prefetch = !isSelected && (item.href === '/dashboard' ||
+              (item.href === '/dsa' && Boolean(queryClient.getQueryData(dsaOverviewQuery.queryKey))));
 
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                onMouseEnter={() => prefetchJobs(item.href)}
-                onFocus={() => prefetchJobs(item.href)}
-                onClick={onNavigate}
+                prefetch={prefetch}
+                onMouseEnter={() => prefetchOnIntent(item.href)}
+                onFocus={() => prefetchOnIntent(item.href)}
+                onMouseLeave={() => clearTimeout(prefetchTimer.current)}
+                onBlur={() => clearTimeout(prefetchTimer.current)}
+                onClick={() => {
+                  clearTimeout(prefetchTimer.current);
+                  onNavigate?.();
+                }}
                 title={compact ? item.label : undefined}
                 className={cn(
                   'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
@@ -171,32 +199,44 @@ function SidebarNavList({ roleGroups, pathname, compact = false, onNavigate }) {
 
 export function AppShell({ user, children }) {
   return (
-    <WorkspaceProvider key={user.id}>
-      <WorkspaceShell user={user}>{children}</WorkspaceShell>
-    </WorkspaceProvider>
+    <QueryProvider key={user.id} userId={user.id}>
+      <WorkspaceProvider>
+        <WorkspaceShell user={user}>{children}</WorkspaceShell>
+      </WorkspaceProvider>
+    </QueryProvider>
   );
 }
 
 function WorkspaceShell({ user, children }) {
   const pathname = usePathname();
-  const router = useRouter();
   const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
   const dispatch = useDispatch();
   const collapsed = useSelector((state) => state.workspace.sidebarCollapsed);
   const mobileOpen = useSelector((state) => state.workspace.mobileMenuOpen);
+  const paletteOpen = useSelector((state) => state.workspace.commandPaletteOpen);
   const [signingOut, setSigningOut] = useState(false);
 
+  useEffect(() => {
+    function onKeyDown(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        dispatch(toggleCommandPalette());
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dispatch]);
+
+  const isNotificationCenter = pathname === '/notifications';
   const notifQuery = useQuery({
-    queryKey: ['notifications'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/notifications');
-      if (!res.ok) throw new Error('Could not load notifications');
-      const json = await res.json();
-      return json.data || { items: [], unreadCount: 0 };
-    },
-    staleTime: 30000,
-    refetchInterval: 30000,
+    queryKey: isNotificationCenter ? ['notifications'] : ['notifications', 'menu'],
+    queryFn: ({ signal }) => fetchApiData(
+      isNotificationCenter ? '/api/v1/notifications' : '/api/v1/notifications?view=menu',
+      { signal, priority: 'low' }
+    ),
+    staleTime: 60_000,
+    refetchInterval: isNotificationCenter ? false : 60_000,
     refetchOnWindowFocus: true,
   });
 
@@ -231,11 +271,10 @@ function WorkspaceShell({ user, children }) {
   async function handleSignOut() {
     setSigningOut(true);
     try {
+      const { authClient } = await import('@/lib/auth-client');
       const result = await authClient.signOut();
       if (result.error) throw new Error();
-      queryClient.clear();
-      router.replace('/sign-in');
-      router.refresh();
+      clearWorkspaceSession(queryClient, '/sign-in');
     } catch {
       setSigningOut(false);
       toast.error('Could not sign out. Please try again.');
@@ -251,7 +290,7 @@ function WorkspaceShell({ user, children }) {
 
   return (
     <div className="flex min-h-screen bg-[#F8FAFC] text-[#0F172A] dark:bg-[#0B1120] dark:text-[#F8FAFC]">
-      <CommandPalette />
+      {paletteOpen && <CommandPalette />}
 
       <aside
         className={cn(
@@ -280,7 +319,7 @@ function WorkspaceShell({ user, children }) {
           </Button>
         </div>
 
-        <SidebarNavList roleGroups={roleGroups} pathname={pathname} compact={collapsed} />
+        <SidebarNavList roleGroups={roleGroups} pathname={pathname} dashboardWidgets={user.preferences?.dashboardWidgets} compact={collapsed} />
       </aside>
 
       {mobileOpen ? (
@@ -296,6 +335,7 @@ function WorkspaceShell({ user, children }) {
             <SidebarNavList
               roleGroups={roleGroups}
               pathname={pathname}
+              dashboardWidgets={user.preferences?.dashboardWidgets}
               compact={false}
               onNavigate={() => dispatch(setMobileMenuOpen(false))}
             />
@@ -379,6 +419,7 @@ function WorkspaceShell({ user, children }) {
                     recentNotifs.map((n) => (
                       <Link
                         key={n.id}
+                        prefetch={false}
                         href={n.linkUrl || '/notifications'}
                         className={cn(
                           'block px-4 py-2.5 text-xs transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60',
@@ -435,7 +476,7 @@ function WorkspaceShell({ user, children }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="mx-auto w-full min-w-0 max-w-[1440px] flex-1 p-4 sm:p-6 lg:p-8">
           {children}
         </main>
       </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { fetchApiData } from '@/lib/api-query';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -119,11 +120,7 @@ export default function PortfolioSettingsPage() {
 
   const portQuery = useQuery({
     queryKey: ['portfolio-settings'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/portfolio');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data;
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/portfolio', { signal }),
   });
 
   return (

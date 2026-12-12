@@ -1,36 +1,70 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
+import { fetchApiData } from '@/lib/api-query';
 import { use, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, CalendarClock, ExternalLink, FileText, History, MessageSquarePlus, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarClock, ExternalLink, FileText, History, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageHeader } from '@/components/shared/page-header';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { APPLICATION_STATUSES, APPLICATION_STATUS_META } from '@placepilot/backend/constants';
 import { formatCurrency, formatDateTime } from '@placepilot/backend/utils/format';
+import { JobListStatus } from '@/features/jobs/job-list-status';
+import { requestJobData } from '@/features/jobs/job-queries';
+import { toLocalDateTimeInput } from '@/features/jobs/local-date-time';
 
 export default function ApplicationDetailPage({ params }) {
   const { id } = use(params);
   const router = useRouter();
   const queryClient = useQueryClient();
   const [noteText, setNoteText] = useState('');
+  const [draft, setDraft] = useState(null);
 
   const detailQuery = useQuery({
     queryKey: ['application-detail', id],
-    queryFn: async () => {
-      const res = await fetch(`/api/v1/applications/${id}`);
-      if (!res.ok) throw new Error('Application not found');
-      return (await res.json()).data;
-    },
+    queryFn: ({ signal }) => fetchApiData(`/api/v1/applications/${id}`, { signal }),
   });
+
+  const editMutation = useMutation({
+    mutationFn: (body) => requestJobData(`/api/v1/applications/${id}`, { method: 'PATCH', body }),
+    onSuccess: async () => {
+      setDraft(null);
+      toast.success('Application updated');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['application-detail', id] }),
+        queryClient.invalidateQueries({ queryKey: ['applications'] }),
+        queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+        invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts'),
+      ]);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
+  function saveDetails(event) {
+    event.preventDefault();
+    const { deadline, applicationUrl, location, jobDescription, ...fields } = draft;
+    editMutation.mutate({
+      ...fields,
+      applicationUrl: applicationUrl || null,
+      location: location || null,
+      jobDescription: jobDescription || null,
+      ...(deadline !== toLocalDateTimeInput(app.deadline) ? {
+        deadline: deadline ? new Date(deadline).toISOString() : null,
+      } : {}),
+    });
+  }
 
   async function changeStatus(nextStatus) {
     const res = await fetch(`/api/v1/applications/${id}/status`, {
@@ -40,6 +74,8 @@ export default function ApplicationDetailPage({ params }) {
     });
     if (res.ok) {
       toast.success('Status updated & recorded in timeline');
+      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts');
       queryClient.invalidateQueries({ queryKey: ['application-detail', id] });
     }
   }
@@ -63,12 +99,19 @@ export default function ApplicationDetailPage({ params }) {
     const res = await fetch(`/api/v1/applications/${id}`, { method: 'DELETE' });
     if (res.ok) {
       toast.success('Application removed');
+      queryClient.removeQueries({ queryKey: ['application-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts');
       router.push('/applications');
     }
   }
 
   if (detailQuery.isLoading) {
     return <Skeleton className="h-96 w-full rounded-xl" />;
+  }
+  if (detailQuery.isError && detailQuery.error.status !== 404 && !detailQuery.data) {
+    return <JobListStatus query={detailQuery} label="this application" />;
   }
 
   const app = detailQuery.data;
@@ -103,12 +146,55 @@ export default function ApplicationDetailPage({ params }) {
                 </a>
               </Button>
             ) : null}
+            <Button variant="outline" size="sm" disabled={editMutation.isPending} onClick={() => setDraft({
+              companyName: app.companyName,
+              jobTitle: app.jobTitle,
+              location: app.location ?? '',
+              applicationUrl: app.applicationUrl ?? '',
+              deadline: toLocalDateTimeInput(app.deadline),
+              jobDescription: app.jobDescription ?? '',
+            })}>
+              <Pencil className="h-4 w-4" /> Edit Details
+            </Button>
             <Button variant="destructive" size="sm" onClick={deleteApp}>
               <Trash2 className="h-4 w-4" /> Delete
             </Button>
           </>
         }
       />
+
+      <Dialog open={Boolean(draft)} onOpenChange={(open) => { if (!open) setDraft(null); }}>
+        {draft ? (
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Edit Application Details</DialogTitle>
+              <DialogDescription>Deadlines use your browser’s time zone.</DialogDescription>
+            </DialogHeader>
+            <form onSubmit={saveDetails} className="grid gap-3 sm:grid-cols-2">
+              {[
+                { key: 'companyName', label: 'Company', maxLength: 140, required: true },
+                { key: 'jobTitle', label: 'Job title', maxLength: 160, required: true },
+                { key: 'location', label: 'Location', maxLength: 120 },
+                { key: 'deadline', label: 'Application deadline', type: 'datetime-local' },
+                { key: 'applicationUrl', label: 'Posting URL', maxLength: 2048, type: 'url' },
+              ].map(({ key, label, ...inputProps }) => (
+                <div key={key} className={key === 'applicationUrl' ? 'space-y-1 sm:col-span-2' : 'space-y-1'}>
+                  <Label htmlFor={`edit-${key}`}>{label}</Label>
+                  <Input id={`edit-${key}`} {...inputProps} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                </div>
+              ))}
+              <div className="space-y-1 sm:col-span-2">
+                <Label htmlFor="edit-job-description">Job description</Label>
+                <Textarea id="edit-job-description" rows={4} maxLength={25000} value={draft.jobDescription} onChange={(e) => setDraft({ ...draft, jobDescription: e.target.value })} />
+              </div>
+              <DialogFooter className="sm:col-span-2">
+                <Button type="button" variant="outline" onClick={() => setDraft(null)}>Cancel</Button>
+                <Button type="submit" disabled={editMutation.isPending}>{editMutation.isPending ? 'Saving…' : 'Save Changes'}</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        ) : null}
+      </Dialog>
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-8">

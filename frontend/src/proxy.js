@@ -48,13 +48,32 @@ export function proxy(request) {
     return NextResponse.redirect(signInUrl);
   }
 
-  const response = NextResponse.next();
-  response.headers.set('Cache-Control', 'no-store, private');
-  return response;
+  return NextResponse.next();
 }
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/|profile/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/dashboard/:path*',
+    '/onboarding/:path*',
+    '/applications/:path*',
+    '/opportunities/:path*',
+    '/placements/:path*',
+    '/interviews/:path*',
+    '/offers/:path*',
+    '/coding/:path*',
+    '/dsa/:path*',
+    '/resumes/:path*',
+    '/roadmap/:path*',
+    '/networking/:path*',
+    '/calendar/:path*',
+    '/tasks/:path*',
+    '/analytics/:path*',
+    '/assistant/:path*',
+    '/integrations/:path*',
+    '/notifications/:path*',
+    '/settings/:path*',
+    '/help/:path*',
+    '/coordinator/:path*',
+    '/admin/:path*',
   ],
 };

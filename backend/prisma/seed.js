@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { hashPassword } from 'better-auth/crypto';
+import { A2Z_CURATED_PROBLEMS } from '../src/constants/dsa-a2z.js';
 
 const prisma = new PrismaClient();
 
@@ -47,29 +48,6 @@ async function upsertDemoUser({ id, email, name, role, passwordHash, onboardingC
 
   return user;
 }
-
-const CURATED_DSA_PROBLEMS = [
-  { id: 'dsa-arrays-1', title: 'Two Sum & Index Pair Lookup', topic: 'Arrays', difficulty: 'EASY', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/two-sum/' },
-  { id: 'dsa-arrays-2', title: 'Maximum Subarray Sum (Kadane)', topic: 'Arrays', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/maximum-subarray/' },
-  { id: 'dsa-strings-1', title: 'Longest Substring Without Repeating Characters', topic: 'Strings', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/longest-substring-without-repeating-characters/' },
-  { id: 'dsa-ll-1', title: 'Reverse Linked List & Cycle Detection', topic: 'Linked Lists', difficulty: 'EASY', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/reverse-linked-list/' },
-  { id: 'dsa-stack-1', title: 'Valid Parentheses & Monotonic Stack', topic: 'Stack and Queue', difficulty: 'EASY', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/valid-parentheses/' },
-  { id: 'dsa-hash-1', title: 'Group Anagrams by Frequency Signature', topic: 'Hashing', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/group-anagrams/' },
-  { id: 'dsa-rec-1', title: 'Generate All Subsets & Permutations', topic: 'Recursion', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/subsets/' },
-  { id: 'dsa-bt-1', title: 'N-Queens Constraint Placement', topic: 'Backtracking', difficulty: 'HARD', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/n-queens/' },
-  { id: 'dsa-bs-1', title: 'Search in Rotated Sorted Array', topic: 'Binary Search', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/search-in-rotated-sorted-array/' },
-  { id: 'dsa-sort-1', title: 'Merge Intervals & Custom Comparators', topic: 'Sorting', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/merge-intervals/' },
-  { id: 'dsa-trees-1', title: 'Binary Tree Level Order Traversal', topic: 'Trees', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/binary-tree-level-order-traversal/' },
-  { id: 'dsa-bst-1', title: 'Validate Binary Search Tree & Kth Smallest', topic: 'Binary Search Trees', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/validate-binary-search-tree/' },
-  { id: 'dsa-graph-1', title: 'Course Schedule Topological Sort', topic: 'Graphs', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/course-schedule/' },
-  { id: 'dsa-greedy-1', title: 'Minimum Platforms / Activity Selection', topic: 'Greedy Algorithms', difficulty: 'MEDIUM', platform: 'GEEKSFORGEEKS', problemUrl: 'https://www.geeksforgeeks.org/problems/minimum-platforms-1587115620/1' },
-  { id: 'dsa-dp-1', title: '0/1 Knapsack & Longest Increasing Subsequence', topic: 'Dynamic Programming', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/longest-increasing-subsequence/' },
-  { id: 'dsa-heap-1', title: 'Merge K Sorted Lists with Min-Heap', topic: 'Heaps', difficulty: 'HARD', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/merge-k-sorted-lists/' },
-  { id: 'dsa-trie-1', title: 'Implement Trie (Prefix Tree)', topic: 'Tries', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/implement-trie-prefix-tree/' },
-  { id: 'dsa-sw-1', title: 'Minimum Window Substring', topic: 'Sliding Window', difficulty: 'HARD', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/minimum-window-substring/' },
-  { id: 'dsa-tp-1', title: 'Container With Most Water', topic: 'Two Pointers', difficulty: 'MEDIUM', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/container-with-most-water/' },
-  { id: 'dsa-bit-1', title: 'Single Number & XOR Bit Manipulation', topic: 'Bit Manipulation', difficulty: 'EASY', platform: 'LEETCODE', problemUrl: 'https://leetcode.com/problems/single-number/' },
-];
 
 const CURATED_INTERVIEW_QUESTIONS = [
   { id: 'iq-dsa-1', category: 'DSA', difficulty: 'MEDIUM', question: 'Explain how a LRU Cache achieves O(1) get and put operations.', keyPoints: ['HashMap for O(1) lookup', 'Doubly linked list for O(1) eviction/move-to-head', 'Thread-safety considerations'] },
@@ -217,12 +195,51 @@ async function main() {
     },
   });
 
-  for (const problem of CURATED_DSA_PROBLEMS) {
-    await prisma.codingProblem.upsert({
-      where: { id: problem.id },
-      update: { title: problem.title, topic: problem.topic, difficulty: problem.difficulty, problemUrl: problem.problemUrl },
-      create: { ...problem, isCurated: true },
-    });
+  await prisma.codingProblem.createMany({
+    data: A2Z_CURATED_PROBLEMS.map((problem) => ({
+      id: problem.id,
+      title: problem.title,
+      topic: problem.topic,
+      subtopic: problem.subtopic || problem.lectureTitle,
+      stepNumber: problem.stepNumber,
+      pattern: problem.pattern,
+      estimatedMinutes: problem.estimatedMinutes || 25,
+      expectedTimeComplexity: problem.expectedTimeComplexity,
+      expectedSpaceComplexity: problem.expectedSpaceComplexity,
+      isCoreMilestone: Boolean(problem.isCoreMilestone),
+      difficulty: problem.difficulty,
+      platform: problem.platform,
+      problemUrl: problem.problemUrl,
+      isCurated: true,
+    })),
+    skipDuplicates: true,
+  });
+
+  // Ensure existing catalog rows carry upgraded curriculum metadata non-destructively
+  const chunkSize = 40;
+  for (let i = 0; i < A2Z_CURATED_PROBLEMS.length; i += chunkSize) {
+    const chunk = A2Z_CURATED_PROBLEMS.slice(i, i + chunkSize);
+    await prisma.$transaction(
+      chunk.map((problem) =>
+        prisma.codingProblem.update({
+          where: { id: problem.id },
+          data: {
+            title: problem.title,
+            topic: problem.topic,
+            subtopic: problem.subtopic || problem.lectureTitle,
+            stepNumber: problem.stepNumber,
+            pattern: problem.pattern,
+            estimatedMinutes: problem.estimatedMinutes || 25,
+            expectedTimeComplexity: problem.expectedTimeComplexity,
+            expectedSpaceComplexity: problem.expectedSpaceComplexity,
+            isCoreMilestone: Boolean(problem.isCoreMilestone),
+            difficulty: problem.difficulty,
+            platform: problem.platform,
+            problemUrl: problem.problemUrl,
+          },
+        }),
+      ),
+    );
   }
 
   for (const q of CURATED_INTERVIEW_QUESTIONS) {

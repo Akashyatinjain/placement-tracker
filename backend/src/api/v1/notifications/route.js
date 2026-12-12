@@ -6,6 +6,7 @@ import { requireApiSession } from '@placepilot/backend/server/services/api-conte
 import { NOTIFICATION_CATEGORIES_LIST } from '@placepilot/backend/constants/notifications';
 import { getProviderCapabilities } from '@placepilot/backend/config/env';
 import { processDueReminders } from '@placepilot/backend/server/services/reminders';
+import { requestTiming } from '@placepilot/backend/server/services/server-timing';
 
 const patchSchema = z.object({
   action: z.enum(['MARK_READ', 'MARK_ALL_READ', 'UPDATE_PREFERENCES']),
@@ -22,28 +23,35 @@ const patchSchema = z.object({
     .optional(),
 });
 
-export async function GET(request) {
+export async function GET(request, { keepAlive } = {}) {
+  const timing = requestTiming();
   try {
-    const ctx = await requireApiSession(request, { ratePrefix: 'notifications-read' });
+    const ctx = await requireApiSession(request, { ratePrefix: 'notifications-read', includeWorkspace: false });
+    timing.mark('auth');
     const capabilities = getProviderCapabilities();
+    const menu = new URL(request.url).searchParams.get('view') === 'menu';
     if (!capabilities.inngest) {
-      await processDueReminders(new Date(), { userId: ctx.user.id });
+      const deliver = () => processDueReminders(new Date(), { userId: ctx.user.id });
+      if (menu && keepAlive) keepAlive(deliver);
+      else await deliver();
     }
     const [items, unreadCount, preferences] = await Promise.all([
       prisma.notification.findMany({
         where: { userId: ctx.user.id },
         orderBy: { createdAt: 'desc' },
-        take: 50,
+        take: menu ? 5 : 50,
+        select: menu ? { id: true, title: true, body: true, linkUrl: true, isRead: true, createdAt: true } : undefined,
       }),
       prisma.notification.count({ where: { userId: ctx.user.id, isRead: false } }),
-      prisma.notificationPreference.findMany({ where: { userId: ctx.user.id } }),
+      menu ? null : prisma.notificationPreference.findMany({ where: { userId: ctx.user.id } }),
     ]);
-    return apiSuccess({
+    timing.mark('data');
+    return timing.response(apiSuccess(menu ? { items, unreadCount } : {
       items,
       unreadCount,
       preferences,
       delivery: { backgroundReminders: capabilities.inngest, email: capabilities.resend },
-    });
+    }));
   } catch (error) {
     return handleApiError(error);
   }

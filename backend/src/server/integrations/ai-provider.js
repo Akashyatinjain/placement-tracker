@@ -81,7 +81,7 @@ export async function generateAiResponse({
   if (provider === 'gemini') {
     const model = 'gemini-2.5-flash';
     try {
-      const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+      const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY, httpOptions: { timeout: 20000 } });
       const res = await ai.models.generateContent({
         model,
         contents: cleanUserPrompt,
@@ -117,7 +117,7 @@ export async function generateAiResponse({
   // OpenAI provider
   const model = 'gpt-4o-mini';
   try {
-    const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+    const client = new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 20000, maxRetries: 0 });
     const res = await client.chat.completions.create({
       model,
       store: false,

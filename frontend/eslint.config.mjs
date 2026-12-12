@@ -5,6 +5,8 @@ const eslintConfig = [
   {
     ignores: [
       '.next/**',
+      '.next-*/**',
+      'tmp/**',
       'node_modules/**',
       'playwright-report/**',
       'test-results/**',

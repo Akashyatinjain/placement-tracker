@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
 import { toast } from 'sonner';
 import { ArrowLeft, ArrowRight, CheckCircle2, Info, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,6 +24,7 @@ const STEPS = [
 
 export function OnboardingWizard({ initialData }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
 
@@ -117,7 +120,12 @@ export function OnboardingWizard({ initialData }) {
       }
       toast.success(`Profile saved (${json.data.completionPercent}% complete)`);
       if (json.data.membershipStatus === 'PENDING') toast.info('Your campus access request is awaiting administrator approval.');
+      void invalidateDashboard(queryClient, 'summary', 'insights', 'profile');
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-opps'] });
+      void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+      void queryClient.invalidateQueries({ queryKey: ['campus-placements'] });
       router.push('/dashboard');
+      router.refresh();
     } catch {
       toast.error('Failed to save profile');
     } finally {

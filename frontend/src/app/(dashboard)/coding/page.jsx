@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
+import { fetchApiData } from '@/lib/api-query';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -13,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageHeader } from '@/components/shared/page-header';
 import { CODING_PLATFORMS } from '@placepilot/backend/constants';
+import { formatDateTime } from '@placepilot/backend/utils/format';
 
 export default function CodingDashboardPage() {
   const queryClient = useQueryClient();
@@ -31,11 +34,7 @@ export default function CodingDashboardPage() {
 
   const statsQuery = useQuery({
     queryKey: ['coding-statistics'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/coding/statistics');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data;
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/coding/statistics', { signal }),
   });
 
   async function saveProfile(e) {
@@ -58,6 +57,7 @@ export default function CodingDashboardPage() {
       toast.success('Coding profile saved');
       setModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ['coding-statistics'] });
+      invalidateDashboard(queryClient, 'summary', 'coding');
     } else {
       toast.error('Failed to save coding profile');
     }
@@ -76,6 +76,7 @@ export default function CodingDashboardPage() {
       toast.info(json.data.reason);
     }
     queryClient.invalidateQueries({ queryKey: ['coding-statistics'] });
+    invalidateDashboard(queryClient, 'summary', 'coding');
   }
 
   async function logActivity(e) {
@@ -93,6 +94,7 @@ export default function CodingDashboardPage() {
     if (res.ok) {
       toast.success('Logged daily coding activity');
       queryClient.invalidateQueries({ queryKey: ['coding-statistics'] });
+      invalidateDashboard(queryClient, 'summary', 'coding');
     }
   }
 
@@ -167,6 +169,9 @@ export default function CodingDashboardPage() {
 
                 {linked?.platform === 'CODEFORCES' && linked.dataOrigin === 'SYNCED' ? (
                   <p className="text-slate-500">Solve counts cover the latest 500 public submissions.</p>
+                ) : null}
+                {linked?.lastSyncedAt ? (
+                  <p className="text-slate-500">Last synced {formatDateTime(linked.lastSyncedAt)}</p>
                 ) : null}
                 {linked?.lastError ? <p className="text-rose-600">{linked.lastError}</p> : null}
                 <div className="flex items-center justify-between gap-2">

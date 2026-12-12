@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
+import { fetchApiData } from '@/lib/api-query';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -120,14 +122,7 @@ export function CareerRoadmapWorkspace() {
 
   const roadmapQuery = useQuery({
     queryKey: ['roadmaps'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/ai/career-roadmap');
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.error?.message || 'Could not load career roadmaps');
-      }
-      return (await res.json()).data;
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/ai/career-roadmap', { signal }),
   });
 
   const payload = roadmapQuery.data || {};
@@ -350,7 +345,7 @@ export function CareerRoadmapWorkspace() {
         toast.info('This week is already synced in your Tasks checklist');
       }
       queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
+      invalidateDashboard(queryClient, 'tasks');
     } catch (error) {
       toast.error(error.message);
     } finally {

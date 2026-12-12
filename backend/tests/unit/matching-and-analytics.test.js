@@ -4,6 +4,8 @@ import { analyzeResumeDocument } from '@placepilot/backend/server/services/resum
 import { parseRecruitmentEmailContent } from '@placepilot/backend/server/services/email-parser';
 import { generateIcsCalendar } from '@placepilot/backend/server/services/reminders';
 import { buildTrackOverviewList, evaluateTrackSkillGap, resolveCareerTrack } from '@placepilot/backend/server/services/roadmap';
+import { DSA_TOPICS } from '@placepilot/backend/constants';
+import { A2Z_CURATED_PROBLEMS, A2Z_STEPS, DSA_BEGINNER_FOUNDATIONS } from '@placepilot/backend/constants/dsa-a2z';
 import { formatCurrency, safePercent } from '@placepilot/backend/utils/format';
 
 describe('Analytics, Matching, Resume Scoring & Calendar Helpers', () => {
@@ -91,5 +93,30 @@ describe('Analytics, Matching, Resume Scoring & Calendar Helpers', () => {
     const fe = overview.find((t) => t.id === 'FRONTEND_DEVELOPER');
     expect(fe.readinessPercent).toBeGreaterThan(0);
     expect(fe.interviewTopics.length).toBeGreaterThan(0);
+  });
+
+  it('provides complete 18-step A2Z DSA curriculum metadata with unique problem IDs and valid topics/URLs', () => {
+    expect(A2Z_STEPS.length).toBe(18);
+    expect(A2Z_STEPS.map((s) => s.stepNumber)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
+    expect(DSA_BEGINNER_FOUNDATIONS.fiveStepMethod.length).toBe(5);
+    expect(DSA_BEGINNER_FOUNDATIONS.complexityGuide.length).toBeGreaterThanOrEqual(4);
+
+    for (const step of A2Z_STEPS) {
+      expect(step.guide?.whatAndWhy).toBeTruthy();
+      expect(step.guide?.mentalModelSteps?.length).toBeGreaterThanOrEqual(2);
+      expect(step.guide?.commonMistakes?.length).toBeGreaterThanOrEqual(2);
+    }
+
+    const ids = new Set();
+    const validTopics = new Set(DSA_TOPICS);
+    for (const p of A2Z_CURATED_PROBLEMS) {
+      expect(ids.has(p.id)).toBe(false);
+      ids.add(p.id);
+      expect(validTopics.has(p.topic)).toBe(true);
+      expect(p.stepNumber).toBeGreaterThanOrEqual(1);
+      expect(p.stepNumber).toBeLessThanOrEqual(18);
+      expect(p.problemUrl).toMatch(/^https:\/\/(leetcode\.com|www\.geeksforgeeks\.org)\//);
+      expect(p.hint?.length).toBeGreaterThan(10);
+    }
   });
 });

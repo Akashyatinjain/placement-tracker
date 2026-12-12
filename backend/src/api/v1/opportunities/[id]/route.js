@@ -14,3 +14,18 @@ export async function GET(request, { params }) {
     return handleApiError(error);
   }
 }
+
+export async function DELETE(request, { params }) {
+  try {
+    const ctx = await requireApiSession(request, { ratePrefix: 'opp-remove' });
+    const { id } = await params;
+    const updated = await prisma.jobOpportunity.updateMany({
+      where: { id, createdByUserId: ctx.user.id },
+      data: { isActive: false },
+    });
+    if (!updated.count) throw new NotFoundError('Saved opportunity not found');
+    return apiSuccess({ id, removed: true });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

@@ -1,5 +1,6 @@
 'use client';
 
+import { fetchApiData } from '@/lib/api-query';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -24,11 +25,7 @@ export default function MockInterviewsPage() {
 
   const historyQuery = useQuery({
     queryKey: ['mock-history'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/interviews?section=mock');
-      if (!res.ok) return [];
-      return (await res.json()).data?.mockInterviews || [];
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/interviews?section=mock', { signal }).then((data) => data?.mockInterviews || []),
   });
 
   async function startSession(e) {

@@ -1,5 +1,6 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -42,7 +43,8 @@ import { PageHeader } from '@/components/shared/page-header';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { EmptyState } from '@/components/shared/empty-state';
 import { JobListStatus } from '@/features/jobs/job-list-status';
-import { applicationQuery, requestJobData, useDebouncedJobSearch } from '@/features/jobs/job-queries';
+import { applicationQuery } from '@/features/applications/application-query';
+import { requestJobData, useDebouncedJobSearch } from '@/features/jobs/job-queries';
 import { parseApplicationsCsv } from '@/features/applications/application-csv';
 import { setApplicationView } from '@/stores/workspace-store';
 import { APPLICATION_STATUSES, APPLICATION_STATUS_META } from '@placepilot/backend/constants';
@@ -82,6 +84,7 @@ function KanbanCard({ app }) {
       <div className="flex items-start justify-between gap-2">
         <Link
           href={`/applications/${app.id}`}
+          prefetch={false}
           onClick={(e) => e.stopPropagation()}
           className="text-sm font-semibold hover:text-indigo-600 dark:hover:text-indigo-400"
         >
@@ -215,7 +218,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
       setCreateOpen(false);
       setNewApp((p) => ({ ...p, companyName: '', jobTitle: '', applicationUrl: '', notesSummary: '' }));
       queryClient.invalidateQueries({ queryKey: ['applications'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
+      invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts');
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -231,6 +234,8 @@ export function ApplicationsWorkspace({ newApplication = false }) {
       });
       toast.success(`Moved to ${APPLICATION_STATUS_META[nextStatus]?.label || nextStatus}`);
       queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['application-detail'] });
+      invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts');
     } catch (error) {
       toast.error(error.message);
     }
@@ -255,6 +260,8 @@ export function ApplicationsWorkspace({ newApplication = false }) {
       toast.success(`Updated ${ids.length} application(s)`);
       setSelectedIds([]);
       queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['application-detail'] });
+      invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts');
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -274,7 +281,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
       setImportOpen(false);
       setCsvText('');
       queryClient.invalidateQueries({ queryKey: ['applications'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
+      invalidateDashboard(queryClient, 'summary', 'insights', 'pipeline', 'charts');
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -359,7 +366,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
         </div>
 
         <Tabs value={view} onValueChange={(nextView) => dispatch(setApplicationView(nextView))}>
-          <TabsList>
+          <TabsList className="h-auto max-w-full flex-wrap">
             <TabsTrigger value="kanban"><Kanban className="mr-1 h-3.5 w-3.5" /> Kanban</TabsTrigger>
             <TabsTrigger value="table"><Table2 className="mr-1 h-3.5 w-3.5" /> Table</TabsTrigger>
             <TabsTrigger value="list"><List className="mr-1 h-3.5 w-3.5" /> List</TabsTrigger>
@@ -442,7 +449,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
                     />
                   </TableCell>
                   <TableCell className="font-semibold">
-                    <Link href={`/applications/${app.id}`} className="hover:text-indigo-600">{app.companyName}</Link>
+                    <Link href={`/applications/${app.id}`} prefetch={false} className="hover:text-indigo-600">{app.companyName}</Link>
                   </TableCell>
                   <TableCell>{app.jobTitle}</TableCell>
                   <TableCell>
@@ -462,7 +469,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
                   <TableCell className="text-xs">{app.deadline ? formatDateTime(app.deadline) : '—'}</TableCell>
                   <TableCell className="text-right">
                     <Button variant="ghost" size="sm" asChild>
-                      <Link href={`/applications/${app.id}`}>Details <ExternalLink className="h-3.5 w-3.5" /></Link>
+                      <Link href={`/applications/${app.id}`} prefetch={false}>Details <ExternalLink className="h-3.5 w-3.5" /></Link>
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -477,7 +484,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
               <CardContent className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
                 <div>
                   <div className="flex items-center gap-2">
-                    <Link href={`/applications/${app.id}`} className="text-base font-semibold hover:text-indigo-600">
+                    <Link href={`/applications/${app.id}`} prefetch={false} className="text-base font-semibold hover:text-indigo-600">
                       {app.companyName} — {app.jobTitle}
                     </Link>
                     <StatusBadge status={app.status} />
@@ -488,7 +495,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
                 </div>
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="sm" asChild>
-                    <Link href={`/applications/${app.id}`}>Open Timeline</Link>
+                    <Link href={`/applications/${app.id}`} prefetch={false}>Open Timeline</Link>
                   </Button>
                 </div>
               </CardContent>
@@ -508,7 +515,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
                     <p className="font-mono text-xs text-indigo-600 dark:text-indigo-400">
                       {app.deadline ? `Deadline: ${formatDateTime(app.deadline)}` : `Tracked: ${formatDateTime(app.createdAt)}`}
                     </p>
-                    <Link href={`/applications/${app.id}`} className="text-sm font-semibold hover:underline">
+                    <Link href={`/applications/${app.id}`} prefetch={false} className="text-sm font-semibold hover:underline">
                       {app.companyName} — {app.jobTitle}
                     </Link>
                   </div>
@@ -532,6 +539,7 @@ export function ApplicationsWorkspace({ newApplication = false }) {
                   <Link
                     key={app.id}
                     href={`/applications/${app.id}`}
+                    prefetch={false}
                     className="flex items-center justify-between rounded-lg border border-slate-100 p-2.5 text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/40"
                   >
                     <span className="font-medium">{app.jobTitle}</span>

@@ -1,9 +1,10 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Award, Plus, Trash2 } from 'lucide-react';
+import { Award, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +16,7 @@ import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
 import { JobListStatus } from '@/features/jobs/job-list-status';
 import { offerQuery, requestJobData } from '@/features/jobs/job-queries';
+import { toLocalDateTimeInput } from '@/features/jobs/local-date-time';
 import { formatCurrency, formatDateTime } from '@placepilot/backend/utils/format';
 
 const emptyOffer = {
@@ -35,30 +37,53 @@ const emptyOffer = {
 export default function OffersPage() {
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyOffer);
   const offersQuery = useQuery(offerQuery());
   const offerMutation = useMutation({
     mutationFn: ({ path = '/api/v1/offers', method, body }) => requestJobData(path, { method, body }),
-    onSuccess: async (_, { method }) => {
-      if (method === 'POST') {
+    onSuccess: async (_, { closeEditor, method }) => {
+      if (closeEditor) {
         setModalOpen(false);
         setForm(emptyOffer);
-        toast.success('Offer recorded');
+        setEditing(null);
+        toast.success(method === 'POST' ? 'Offer recorded' : 'Offer updated');
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: offerQuery().queryKey }),
-        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] }),
+        invalidateDashboard(queryClient, 'summary'),
         queryClient.invalidateQueries({ queryKey: ['calendar'] }),
       ]);
     },
     onError: (error) => toast.error(error.message),
   });
 
+  function openEditor(offer = null) {
+    setEditing(offer ? { id: offer.id, offerExpiryDate: toLocalDateTimeInput(offer.offerExpiryDate) } : null);
+    setForm(offer ? {
+      companyName: offer.companyName,
+      role: offer.role,
+      annualCtc: String(offer.annualCtc),
+      fixedSalary: String(offer.fixedSalary),
+      variableSalary: String(offer.variableSalary),
+      joiningBonus: String(offer.joiningBonus),
+      stockOptionsValue: String(offer.stockOptionsValue),
+      currency: offer.currency,
+      location: offer.location ?? '',
+      offerExpiryDate: toLocalDateTimeInput(offer.offerExpiryDate),
+      noticePeriodDays: String(offer.noticePeriodDays ?? ''),
+      bondDetails: offer.bondDetails ?? '',
+    } : emptyOffer);
+    setModalOpen(true);
+  }
+
   function saveOffer(e) {
     e.preventDefault();
     offerMutation.mutate({
-      method: 'POST',
+      method: editing ? 'PATCH' : 'POST',
+      closeEditor: true,
       body: {
+        ...(editing ? { id: editing.id } : {}),
         companyName: form.companyName,
         role: form.role,
         annualCtc: Number(form.annualCtc),
@@ -68,7 +93,9 @@ export default function OffersPage() {
         stockOptionsValue: Number(form.stockOptionsValue || 0),
         currency: form.currency,
         location: form.location || null,
-        offerExpiryDate: form.offerExpiryDate ? new Date(form.offerExpiryDate).toISOString() : null,
+        ...(form.offerExpiryDate !== editing?.offerExpiryDate ? {
+          offerExpiryDate: form.offerExpiryDate ? new Date(form.offerExpiryDate).toISOString() : null,
+        } : {}),
         noticePeriodDays: form.noticePeriodDays ? Number(form.noticePeriodDays) : null,
         bondDetails: form.bondDetails || null,
       },
@@ -84,7 +111,7 @@ export default function OffersPage() {
         description="Compare guaranteed fixed compensation separately from variable pay, bonuses, and equity."
         breadcrumbs={[{ label: 'Dashboard', href: '/dashboard' }, { label: 'Offers' }]}
         actions={
-          <Button size="sm" onClick={() => setModalOpen(true)}>
+          <Button size="sm" onClick={() => openEditor()}>
             <Plus className="h-4 w-4" /> Record Offer
           </Button>
         }
@@ -97,7 +124,7 @@ export default function OffersPage() {
           icon={Award}
           title="No job offers recorded yet"
           description="Record offer terms to compare fixed vs variable CTC side by side and track acceptance deadlines."
-          action={<Button size="sm" onClick={() => setModalOpen(true)}>Add Offer</Button>}
+          action={<Button size="sm" onClick={() => openEditor()}>Add Offer</Button>}
         />
       ) : (
         <Card>
@@ -116,7 +143,7 @@ export default function OffersPage() {
                   <TableHead>Total CTC</TableHead>
                   <TableHead>Expiry</TableHead>
                   <TableHead>Decision</TableHead>
-                  <TableHead className="text-right">Remove</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -150,9 +177,14 @@ export default function OffersPage() {
                       </Select>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button aria-label={`Remove offer from ${o.companyName}`} variant="ghost" size="icon-sm" disabled={offerMutation.isPending} onClick={() => offerMutation.mutate({ path: `/api/v1/offers?id=${encodeURIComponent(o.id)}`, method: 'DELETE' })}>
-                        <Trash2 className="h-4 w-4 text-rose-600" />
-                      </Button>
+                      <div className="flex justify-end gap-1">
+                        <Button aria-label={`Edit offer from ${o.companyName}`} variant="ghost" size="icon-sm" disabled={offerMutation.isPending} onClick={() => openEditor(o)}>
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button aria-label={`Remove offer from ${o.companyName}`} variant="ghost" size="icon-sm" disabled={offerMutation.isPending} onClick={() => offerMutation.mutate({ path: `/api/v1/offers?id=${encodeURIComponent(o.id)}`, method: 'DELETE' })}>
+                          <Trash2 className="h-4 w-4 text-rose-600" />
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -163,9 +195,9 @@ export default function OffersPage() {
       )}
 
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Record Private Job Offer</DialogTitle>
+            <DialogTitle>{editing ? 'Edit Job Offer' : 'Record Private Job Offer'}</DialogTitle>
             <DialogDescription>Use the same currency for all amounts in this offer.</DialogDescription>
           </DialogHeader>
           <form onSubmit={saveOffer} className="grid gap-3 sm:grid-cols-2">
@@ -183,7 +215,7 @@ export default function OffersPage() {
             <div className="space-y-1"><Label htmlFor="offer-bond">Bond Terms</Label><Input id="offer-bond" value={form.bondDetails} onChange={(e) => setForm({ ...form, bondDetails: e.target.value })} /></div>
             <DialogFooter className="sm:col-span-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={offerMutation.isPending}>{offerMutation.isPending ? 'Saving…' : 'Save Offer'}</Button>
+              <Button type="submit" disabled={offerMutation.isPending}>{offerMutation.isPending ? 'Saving…' : editing ? 'Save Changes' : 'Save Offer'}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

@@ -1,9 +1,11 @@
 'use client';
 
+import { invalidateDashboard } from '@/features/dashboard/dashboard-queries';
+import { fetchApiData } from '@/lib/api-query';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import dynamic from 'next/dynamic';
 import { BookOpen, Briefcase, ExternalLink, GitBranch, GitFork, RefreshCw, Sparkles, Star } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -14,6 +16,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
+import { formatDateTime } from '@placepilot/backend/utils/format';
+
+const LanguageDistributionChart = dynamic(() => import('./charts').then((module) => module.LanguageDistributionChart), { ssr: false });
 
 export default function DeveloperProfilesPage() {
   const queryClient = useQueryClient();
@@ -27,11 +32,7 @@ export default function DeveloperProfilesPage() {
 
   const intQuery = useQuery({
     queryKey: ['integrations'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/integrations');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data || [];
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/integrations', { signal }),
   });
 
   const github = (intQuery.data || []).find((i) => i.provider === 'github');
@@ -56,6 +57,7 @@ export default function DeveloperProfilesPage() {
       }
       toast.success('Synced public GitHub repositories');
       queryClient.invalidateQueries({ queryKey: ['integrations'] });
+      invalidateDashboard(queryClient, 'coding');
     } finally {
       setSyncing(false);
     }
@@ -132,6 +134,7 @@ export default function DeveloperProfilesPage() {
             />
           ) : (
             <div className="space-y-6">
+              {github?.lastSyncedAt && <p className="text-xs text-slate-500">Last synced {formatDateTime(github.lastSyncedAt)}</p>}
               <div className="grid gap-4 sm:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
                   <p className="text-xs text-slate-500">Handle</p>
@@ -153,15 +156,7 @@ export default function DeveloperProfilesPage() {
 
               {ghSnapshot.languageDistribution?.length > 0 ? (
                 <div className="h-52">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={ghSnapshot.languageDistribution.slice(0, 8)}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="language" tick={{ fontSize: 12 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                      <Tooltip />
-                      <Bar dataKey="count" name="Repositories" fill="#4F46E5" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <LanguageDistributionChart data={ghSnapshot.languageDistribution.slice(0, 8)} />
                 </div>
               ) : null}
 

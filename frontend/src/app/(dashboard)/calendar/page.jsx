@@ -1,5 +1,6 @@
 'use client';
 
+import { fetchApiData } from '@/lib/api-query';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -15,12 +16,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
-import { formatDateTime } from '@placepilot/backend/utils/format';
+const calendarDateTime = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
 
 export default function CalendarPage() {
   const queryClient = useQueryClient();
   const [view, setView] = useState('agenda');
   const [modalOpen, setModalOpen] = useState(false);
+  const [isSavingEvent, setIsSavingEvent] = useState(false);
+  const [deletingEventId, setDeletingEventId] = useState(null);
   const [form, setForm] = useState({
     title: '',
     eventType: 'DEADLINE',
@@ -31,41 +38,44 @@ export default function CalendarPage() {
 
   const calQuery = useQuery({
     queryKey: ['calendar'],
-    queryFn: async () => {
-      const res = await fetch('/api/v1/calendar');
-      if (!res.ok) throw new Error('Failed');
-      return (await res.json()).data;
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/calendar?view=workspace', { signal }),
   });
 
   async function createEvent(e) {
     e.preventDefault();
-    const res = await fetch('/api/v1/calendar', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: form.title,
-        eventType: form.eventType,
-        startAt: new Date(form.startAt).toISOString(),
-        description: form.description || null,
-        reminderOffsets: form.reminderOffsets,
-      }),
-    });
-    if (res.ok) {
+    setIsSavingEvent(true);
+    try {
+      await fetchApiData('/api/v1/calendar', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: form.title,
+          eventType: form.eventType,
+          startAt: new Date(form.startAt).toISOString(),
+          description: form.description || null,
+          reminderOffsets: form.reminderOffsets,
+        }),
+      });
       toast.success('Event & automated reminders scheduled');
       setModalOpen(false);
       setForm({ title: '', eventType: 'DEADLINE', startAt: '', description: '', reminderOffsets: ['7d', '3d', '1d', '1h'] });
-      queryClient.invalidateQueries({ queryKey: ['calendar'] });
-    } else {
-      toast.error('Failed to schedule event');
+      await queryClient.invalidateQueries({ queryKey: ['calendar'] });
+    } catch (error) {
+      toast.error(error.message || 'Failed to schedule event');
+    } finally {
+      setIsSavingEvent(false);
     }
   }
 
   async function deleteEvent(id) {
-    const res = await fetch(`/api/v1/calendar?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (res.ok) {
+    setDeletingEventId(id);
+    try {
+      await fetchApiData(`/api/v1/calendar?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
       toast.success('Event and associated reminders removed');
-      queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      await queryClient.invalidateQueries({ queryKey: ['calendar'] });
+    } catch (error) {
+      toast.error(error.message || 'Could not delete event');
+    } finally {
+      setDeletingEventId(null);
     }
   }
 
@@ -82,12 +92,14 @@ export default function CalendarPage() {
   const reminders = calQuery.data?.reminders || [];
 
   const now = new Date();
-  const filteredEvents = events.filter((ev) => {
-    const dt = new Date(ev.startAt);
-    if (view === 'day') return dt.toDateString() === now.toDateString();
-    if (view === 'week') return dt >= new Date(now.getTime() - 86400000) && dt <= new Date(now.getTime() + 7 * 86400000);
-    if (view === 'month') return dt.getMonth() === now.getMonth() && dt.getFullYear() === now.getFullYear();
-    return true;
+  const today = now.toDateString();
+  const weekStart = now.getTime() - 86_400_000;
+  const weekEnd = now.getTime() + 7 * 86_400_000;
+  const filteredEvents = view === 'agenda' ? events : events.filter((event) => {
+    const date = new Date(event.startAt);
+    if (view === 'day') return date.toDateString() === today;
+    if (view === 'week') return date.getTime() >= weekStart && date.getTime() <= weekEnd;
+    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
   });
 
   return (
@@ -123,9 +135,17 @@ export default function CalendarPage() {
         <Card className="lg:col-span-8">
           <CardHeader><CardTitle>Scheduled Career Events</CardTitle></CardHeader>
           <CardContent className="space-y-3">
-            {filteredEvents.length === 0 ? (
+            {calQuery.isPending ? <p role="status" className="text-sm text-slate-500">Loading calendar…</p> : null}
+            {calQuery.isError ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 p-4 text-sm text-rose-700 dark:border-rose-900 dark:text-rose-300">
+                <p>Could not load calendar events. {calQuery.error?.message}</p>
+                <Button size="sm" variant="outline" disabled={calQuery.isFetching} onClick={() => calQuery.refetch()}>Retry</Button>
+              </div>
+            ) : null}
+            {!calQuery.isPending && !calQuery.isError && filteredEvents.length === 0 ? (
               <EmptyState icon={CalendarIcon} title="No events in this view" description="Add deadlines, interviews, assessments, or DSA revision sessions." />
-            ) : (
+            ) : null}
+            {filteredEvents.length > 0 ? (
               filteredEvents.map((ev) => (
                 <div key={ev.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3.5 dark:border-slate-800">
                   <div>
@@ -134,15 +154,15 @@ export default function CalendarPage() {
                       <span className="font-semibold text-sm">{ev.title}</span>
                     </div>
                     <p className="mt-1 font-mono text-xs text-slate-500">
-                      {formatDateTime(ev.startAt, 'Asia/Kolkata', 'en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                      {calendarDateTime.format(new Date(ev.startAt))}
                     </p>
                   </div>
-                  <Button variant="ghost" size="icon-sm" onClick={() => deleteEvent(ev.id)}>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Delete ${ev.title}`} disabled={deletingEventId === ev.id} onClick={() => deleteEvent(ev.id)}>
                     <Trash2 className="h-4 w-4 text-rose-600" />
                   </Button>
                 </div>
               ))
-            )}
+            ) : null}
           </CardContent>
         </Card>
 
@@ -162,7 +182,7 @@ export default function CalendarPage() {
                     <Badge variant={r.status === 'SENT' ? 'success' : r.status === 'CANCELLED' ? 'secondary' : 'default'}>{r.status}</Badge>
                   </div>
                   <p className="mt-1 font-mono text-[11px] text-slate-500">
-                    {formatDateTime(r.scheduledFor, 'Asia/Kolkata', 'en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                    {calendarDateTime.format(new Date(r.scheduledFor))}
                   </p>
                 </div>
               ))
@@ -209,7 +229,9 @@ export default function CalendarPage() {
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-              <Button type="submit">Schedule</Button>
+              <Button type="submit" disabled={isSavingEvent || !form.title.trim() || !form.startAt}>
+                {isSavingEvent ? 'Scheduling…' : 'Schedule'}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

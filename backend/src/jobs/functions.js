@@ -1,7 +1,7 @@
 import { inngest } from '@placepilot/backend/jobs/inngest';
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { processDueReminders } from '@placepilot/backend/server/services/reminders';
-import { connectOrSyncIntegration } from '@placepilot/backend/server/integrations/providers';
+import { connectOrSyncIntegration, refreshGitHubSnapshot } from '@placepilot/backend/server/integrations/providers';
 
 export const processRemindersCron = inngest.createFunction(
   { id: 'process-due-reminders', retries: 3 },
@@ -36,8 +36,11 @@ export const syncIntegrationBackground = inngest.createFunction(
   { id: 'sync-integration-background', retries: 2 },
   { event: 'placepilot/integration.sync' },
   async ({ event, step }) => {
-    const { userId, provider, payload } = event.data;
+    const { userId, provider, payload, integrationId, version } = event.data;
     return step.run('execute-integration-sync', async () => {
+      if (provider === 'github' && integrationId && version) {
+        return refreshGitHubSnapshot(userId, integrationId, version);
+      }
       return connectOrSyncIntegration(userId, provider, payload);
     });
   }

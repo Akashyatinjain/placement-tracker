@@ -38,11 +38,11 @@ export function assertSameOriginIfMutating(request) {
 
 export async function requireApiSession(
   request,
-  { roles = null, ratePrefix = 'api', rateLimit = 120, rateWindow = 60, recentAuthMinutes = null } = {}
+  { roles = null, ratePrefix = 'api', rateLimit = 120, rateWindow = 60, recentAuthMinutes = null, includeWorkspace = true } = {}
 ) {
   assertSameOriginIfMutating(request);
 
-  const ctx = await getSessionContext(request.headers);
+  const ctx = await getSessionContext(request.headers, { includeWorkspace });
   if (roles) {
     assertRole(ctx, roles);
   } else {

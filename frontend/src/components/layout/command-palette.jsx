@@ -1,6 +1,5 @@
 'use client';
 
-import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useDispatch, useSelector } from 'react-redux';
 import { Command } from 'cmdk';
@@ -26,7 +25,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { setCommandPaletteOpen, toggleCommandPalette } from '@/stores/workspace-store';
+import { setCommandPaletteOpen } from '@/stores/workspace-store';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 const QUICK_ROUTES = [
@@ -56,17 +55,6 @@ export function CommandPalette() {
   const router = useRouter();
   const dispatch = useDispatch();
   const open = useSelector((state) => state.workspace.commandPaletteOpen);
-
-  useEffect(() => {
-    function onKeyDown(e) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        dispatch(toggleCommandPalette());
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dispatch]);
 
   function navigate(href) {
     dispatch(setCommandPaletteOpen(false));

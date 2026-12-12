@@ -1,7 +1,8 @@
 import { prisma } from '@placepilot/backend/lib/prisma';
 import { safePercent } from '@placepilot/backend/utils/format';
+import { Prisma } from '@prisma/client';
 
-const INTERVIEW_STAGE_STATUSES = new Set([
+export const INTERVIEW_STAGE_STATUSES = new Set([
   'SHORTLISTED',
   'TECHNICAL_INTERVIEW',
   'HR_INTERVIEW',
@@ -11,8 +12,8 @@ const INTERVIEW_STAGE_STATUSES = new Set([
   'OFFER_DECLINED',
 ]);
 
-const OFFER_STAGE_STATUSES = new Set(['OFFER_RECEIVED', 'OFFER_ACCEPTED', 'OFFER_DECLINED']);
-const ACTIVE_STATUSES = new Set([
+export const OFFER_STAGE_STATUSES = new Set(['OFFER_RECEIVED', 'OFFER_ACCEPTED', 'OFFER_DECLINED']);
+export const ACTIVE_STATUSES = new Set([
   'APPLIED',
   'APPLICATION_VIEWED',
   'SHORTLISTED',
@@ -22,7 +23,7 @@ const ACTIVE_STATUSES = new Set([
   'FINAL_INTERVIEW',
 ]);
 
-export async function computeAnalyticsOverview(userId, filters = {}) {
+export async function computeAnalyticsOverview(userId, filters = {}, { includeWidgets = true } = {}) {
   const appWhere = { userId, isArchived: false };
   if (filters.from || filters.to) {
     appWhere.createdAt = {};
@@ -36,10 +37,30 @@ export async function computeAnalyticsOverview(userId, filters = {}) {
   if (filters.employmentType) appWhere.employmentType = filters.employmentType;
   if (filters.jobSource) appWhere.jobSource = filters.jobSource;
 
+  const scope = [
+    Prisma.sql`a."userId" = ${userId}`, Prisma.sql`NOT a."isArchived"`,
+    ...(filters.from ? [Prisma.sql`a."createdAt" >= ${appWhere.createdAt.gte}`] : []),
+    ...(filters.to ? [Prisma.sql`a."createdAt" <= ${appWhere.createdAt.lte}`] : []),
+    ...(filters.company ? [Prisma.sql`a."companyName" ILIKE ${`%${filters.company}%`}`] : []),
+    ...(filters.status ? [Prisma.sql`a.status = ${filters.status}::"ApplicationStatus"`] : []),
+    ...(filters.employmentType ? [Prisma.sql`a."employmentType" = ${filters.employmentType}::"EmploymentType"`] : []),
+    ...(filters.jobSource ? [Prisma.sql`a."jobSource" = ${filters.jobSource}`] : []),
+  ];
+  const now = new Date();
+  const upcomingInterviewWhere = { userId, scheduledAt: { gte: now }, result: 'PENDING' };
+  const deadlineWhere = { ...appWhere, deadline: { gte: now } };
+  const applicationDetails = {
+    statusHistory: { orderBy: { changedAt: 'asc' } },
+    resume: { select: { id: true, title: true } },
+  };
   const [
     applications,
-    interviews,
-    offers,
+    recentApplications,
+    upcomingInterviews,
+    upcomingInterviewsCount,
+    upcomingDeadlines,
+    upcomingDeadlinesCount,
+    offersCount,
     codingStats,
     dsaSolvedCount,
     resumeAnalyses,
@@ -47,54 +68,64 @@ export async function computeAnalyticsOverview(userId, filters = {}) {
     githubIntegration,
     recentNotifications,
     profile,
+    [{ responseDays }],
   ] = await Promise.all([
     prisma.jobApplication.findMany({
       where: appWhere,
-      include: {
-        statusHistory: { orderBy: { changedAt: 'asc' } },
+      select: {
+        status: true, createdAt: true, appliedAt: true, jobSource: true, requiredSkills: true,
         resume: { select: { id: true, title: true } },
       },
       orderBy: { updatedAt: 'desc' },
     }),
-    prisma.interview.findMany({ where: { userId }, orderBy: { scheduledAt: 'asc' } }),
-    prisma.jobOffer.findMany({ where: { userId } }),
+    includeWidgets ? prisma.jobApplication.findMany({ where: appWhere, include: applicationDetails, orderBy: { updatedAt: 'desc' }, take: 6 }) : [],
+    includeWidgets ? prisma.interview.findMany({ where: upcomingInterviewWhere, orderBy: { scheduledAt: 'asc' }, take: 5 }) : [],
+    prisma.interview.count({ where: upcomingInterviewWhere }),
+    includeWidgets ? prisma.jobApplication.findMany({ where: deadlineWhere, include: applicationDetails, orderBy: { updatedAt: 'desc' }, take: 5 }) : [],
+    prisma.jobApplication.count({ where: deadlineWhere }),
+    prisma.jobOffer.count({ where: { userId } }),
     prisma.codingStatistics.findMany({
       where: { codingProfile: { userId } },
-      include: { codingProfile: true },
+      select: {
+        totalSolved: true,
+        ...(includeWidgets ? {
+          codingProfile: { select: { platform: true, username: true } },
+          easySolved: true, mediumSolved: true, hardSolved: true, currentStreak: true, contestRating: true, dataOrigin: true,
+        } : {}),
+      },
     }),
-    prisma.problemProgress.count({ where: { userId, status: 'SOLVED' } }),
-    prisma.resumeAnalysis.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20 }),
-    prisma.task.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 25 }),
-    prisma.connectedIntegration.findUnique({ where: { userId_provider: { userId, provider: 'github' } } }),
-    prisma.notification.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 6 }),
-    prisma.studentProfile.findUnique({ where: { userId } }),
+    prisma.problemProgress.count({ where: { userId, status: { in: ['SOLVED', 'SOLVED_WITH_HELP', 'MASTERED'] } } }),
+    prisma.resumeAnalysis.findMany({
+      where: { userId }, orderBy: { createdAt: 'desc' }, take: 20, select: { estimatedAtsScore: true },
+    }),
+    includeWidgets ? prisma.task.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 6 }) : [],
+    includeWidgets ? prisma.connectedIntegration.findUnique({
+      where: { userId_provider: { userId, provider: 'github' } },
+      select: { status: true, externalUsername: true, lastSyncedAt: true, cachedSnapshot: true },
+    }) : null,
+    includeWidgets ? prisma.notification.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 6 }) : [],
+    prisma.studentProfile.findUnique({ where: { userId }, select: { completionPercent: true } }),
+    prisma.$queryRaw`
+      SELECT AVG(EXTRACT(EPOCH FROM (response - applied)) / 86400)::double precision AS "responseDays"
+      FROM (
+        SELECT MIN(h."changedAt") FILTER (WHERE h."toStatus" = 'APPLIED') AS applied,
+          MIN(h."changedAt") FILTER (WHERE h."toStatus" NOT IN ('SAVED', 'PLANNING_TO_APPLY', 'APPLIED')) AS response
+        FROM application_status_history h
+        JOIN job_applications a ON a.id = h."applicationId"
+        WHERE ${Prisma.join(scope, ' AND ')}
+        GROUP BY a.id
+      ) history
+      WHERE response >= applied
+    `,
   ]);
 
-  const now = new Date();
   const submittedApps = applications.filter((a) => a.status !== 'SAVED' && a.status !== 'PLANNING_TO_APPLY');
   const activeApps = applications.filter((a) => ACTIVE_STATUSES.has(a.status));
   const shortlistedApps = applications.filter((a) => INTERVIEW_STAGE_STATUSES.has(a.status));
   const oaApps = applications.filter((a) => a.status === 'ONLINE_ASSESSMENT');
   const offerApps = applications.filter((a) => OFFER_STAGE_STATUSES.has(a.status));
   const rejectedApps = applications.filter((a) => a.status === 'REJECTED');
-  const upcomingInterviews = interviews.filter((i) => new Date(i.scheduledAt) >= now && i.result === 'PENDING');
-  const upcomingDeadlines = applications.filter((a) => a.deadline && new Date(a.deadline) >= now);
-
-  // Average application response time in days (from APPLIED to first subsequent status transition)
-  const responseDays = [];
-  for (const app of applications) {
-    const hist = app.statusHistory || [];
-    const appliedEntry = hist.find((h) => h.toStatus === 'APPLIED');
-    const nextEntry = hist.find((h) => h.toStatus !== 'SAVED' && h.toStatus !== 'PLANNING_TO_APPLY' && h.toStatus !== 'APPLIED');
-    if (appliedEntry && nextEntry) {
-      const diffDays = (new Date(nextEntry.changedAt) - new Date(appliedEntry.changedAt)) / 86400000;
-      if (diffDays >= 0) responseDays.push(diffDays);
-    }
-  }
-  const avgResponseDays =
-    responseDays.length > 0
-      ? Math.round((responseDays.reduce((s, d) => s + d, 0) / responseDays.length) * 10) / 10
-      : null;
+  const avgResponseDays = responseDays === null ? null : Math.round(responseDays * 10) / 10;
 
   // Status distribution
   const statusMap = new Map();
@@ -163,7 +194,7 @@ export async function computeAnalyticsOverview(userId, filters = {}) {
       ? Math.round(resumeAnalyses.reduce((s, r) => s + r.estimatedAtsScore, 0) / resumeAnalyses.length)
       : null;
 
-  const totalOffersCount = Math.max(offerApps.length, offers.length);
+  const totalOffersCount = Math.max(offerApps.length, offersCount);
 
   return {
     kpis: {
@@ -171,7 +202,7 @@ export async function computeAnalyticsOverview(userId, filters = {}) {
       submittedApplications: submittedApps.length,
       activeApplications: activeApps.length,
       shortlistedApplications: shortlistedApps.length,
-      upcomingInterviews: upcomingInterviews.length,
+      upcomingInterviews: upcomingInterviewsCount,
       onlineAssessments: oaApps.length,
       offersReceived: totalOffersCount,
       rejectedApplications: rejectedApps.length,
@@ -179,7 +210,7 @@ export async function computeAnalyticsOverview(userId, filters = {}) {
       appToOfferRate: safePercent(totalOffersCount, submittedApps.length),
       codingProblemsSolved: totalCodingSolved,
       dsaProblemsSolved: dsaSolvedCount,
-      upcomingDeadlinesCount: upcomingDeadlines.length,
+      upcomingDeadlinesCount,
       avgResumeMatchScore,
       avgResponseDays,
       profileCompletionPercent: profile?.completionPercent ?? 0,
@@ -196,10 +227,10 @@ export async function computeAnalyticsOverview(userId, filters = {}) {
       skillDemand,
       resumeVersionPerformance,
     },
-    widgets: {
-      recentApplications: applications.slice(0, 6),
-      upcomingInterviews: upcomingInterviews.slice(0, 5),
-      upcomingDeadlines: upcomingDeadlines.slice(0, 5),
+    ...(includeWidgets ? { widgets: {
+      recentApplications,
+      upcomingInterviews,
+      upcomingDeadlines,
       codingPlatforms: codingStats.map((s) => ({
         platform: s.codingProfile.platform,
         username: s.codingProfile.username,
@@ -219,8 +250,8 @@ export async function computeAnalyticsOverview(userId, filters = {}) {
             snapshot: githubIntegration.cachedSnapshot,
           }
         : null,
-      dailyTasks: tasks.slice(0, 6),
+      dailyTasks: tasks,
       recentNotifications,
-    },
+    } } : {}),
   };
 }

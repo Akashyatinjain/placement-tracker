@@ -20,6 +20,22 @@ const listFilters = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+const applicationWorkspaceSelect = {
+  id: true,
+  companyName: true,
+  jobTitle: true,
+  status: true,
+  priority: true,
+  category: true,
+  workMode: true,
+  jobSource: true,
+  location: true,
+  salaryAmount: true,
+  salaryCurrency: true,
+  deadline: true,
+  createdAt: true,
+};
+
 export async function listApplications(userId, query = {}) {
   const { search, status, category, employmentType, priority, archived, sortBy, sortDir, page, limit } = listFilters.parse(query);
 
@@ -44,6 +60,7 @@ export async function listApplications(userId, query = {}) {
   const allowedSorts = ['updatedAt', 'createdAt', 'appliedAt', 'deadline', 'companyName', 'salaryAmount', 'priority'];
   const safeSortBy = allowedSorts.includes(sortBy) ? sortBy : 'updatedAt';
   const skip = (page - 1) * limit;
+  const workspace = query.view === 'workspace';
 
   const [items, total] = await Promise.all([
     prisma.jobApplication.findMany({
@@ -51,20 +68,29 @@ export async function listApplications(userId, query = {}) {
       orderBy: [{ [safeSortBy]: sortDir }, { kanbanOrder: 'asc' }, { id: 'asc' }],
       skip,
       take: limit,
-      include: {
-        resume: { select: { id: true, title: true, userId: true } },
-        _count: { select: {
-          interviews: { where: { userId } },
-          notes: { where: { userId } },
-          documents: { where: { userId } },
-        } },
-      },
+      ...(workspace ? { select: applicationWorkspaceSelect } : {
+        include: {
+          resume: { select: { id: true, title: true, userId: true } },
+          _count: {
+            select: {
+              interviews: { where: { userId } },
+              notes: { where: { userId } },
+              documents: { where: { userId } },
+            },
+          },
+        },
+      }),
     }),
     prisma.jobApplication.count({ where }),
   ]);
 
   return {
-    items: items.map(omitUnownedResume),
+    items: workspace ? items.map((item) => ({
+      ...item,
+      salaryAmount: item.salaryAmount?.toString() ?? null,
+      deadline: item.deadline?.toISOString() ?? null,
+      createdAt: item.createdAt.toISOString(),
+    })) : items.map(omitUnownedResume),
     pagination: {
       total,
       page,

@@ -107,17 +107,19 @@ export async function POST(request) {
 
     if (useProvider) {
       try {
+        const dsaSummary = await (await import('@placepilot/backend/server/services/dsa')).getDsaAssistantSummary(ctx.user.id);
         const contextPayload = JSON.stringify({
           skills: skillNames,
           applications: apps,
           interviews,
           contacts,
+          dsaProgress: dsaSummary,
         });
         const aiRes = await generateAiResponse({
           userId: ctx.user.id,
           feature: 'career-assistant',
           systemPrompt:
-            'You are PlacePilot AI, an ethical career mentor. Ground advice strictly in the user records provided. Never fabricate experience or claim you submitted applications, sent emails, or modified records automatically.',
+            'You are PlacePilot AI, an ethical career & DSA mentor. Ground advice strictly in the user records provided (including dsaProgress). Never fabricate experience or claim you submitted applications, sent emails, ran code, or modified records automatically.',
           userPrompt: [
             `User question: ${input.message}`,
             wrapUntrustedBlock('authorized_user_context', contextPayload),
@@ -131,6 +133,15 @@ export async function POST(request) {
       } catch {
         // Keep the local reply when the external provider is unavailable.
       }
+    }
+
+    if (
+      providerUsed === 'deterministic-context' &&
+      /\b(dsa|leetcode|algorithm|binary search|dp|dynamic programming|graph|tree|revision|recommend|study plan|30-day|weak|topic|hour per day|intuition)\b/i.test(input.message)
+    ) {
+      const { getDsaAssistantSummary, buildDsaFallbackReply } = await import('@placepilot/backend/server/services/dsa');
+      const dsaSummary = await getDsaAssistantSummary(ctx.user.id);
+      assistantReply = buildDsaFallbackReply(input.message, dsaSummary);
     }
 
     const { conversationId, assistantMsg } = await prisma.$transaction(async (tx) => {

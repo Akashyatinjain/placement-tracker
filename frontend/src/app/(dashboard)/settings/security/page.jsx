@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import QRCode from 'qrcode';
+import { fetchApiData } from '@/lib/api-query';
 import { toast } from 'sonner';
 import { KeyRound, Laptop, Link2, LogOut, ShieldCheck, Smartphone, Trash2 } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
@@ -24,18 +24,8 @@ export default function SecuritySettingsPage() {
 
   const secQuery = useQuery({
     queryKey: ['security-overview'],
-    queryFn: async () => {
-      const [secRes, settingsRes] = await Promise.all([
-        fetch('/api/v1/auth/sessions'),
-        fetch('/api/v1/settings'),
-      ]);
-      const secJson = await secRes.json();
-      const setJson = await settingsRes.json();
-      return {
-        ...secJson.data,
-        twoFactorEnabled: Boolean(setJson?.data?.user?.twoFactorEnabled),
-      };
-    },
+    queryFn: ({ signal }) => fetchApiData('/api/v1/auth/sessions', { signal }),
+    staleTime: 15_000,
   });
 
   async function startTotpSetup(e) {
@@ -47,6 +37,7 @@ export default function SecuritySettingsPage() {
     }
     const uri = res?.data?.totpURI;
     if (uri) {
+      const { default: QRCode } = await import('qrcode');
       const qr = await QRCode.toDataURL(uri);
       setTotpQrDataUrl(qr);
     }
@@ -144,7 +135,7 @@ export default function SecuritySettingsPage() {
   const data = secQuery.data;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto min-w-0 max-w-4xl space-y-6 overflow-x-hidden">
       <PageHeader
         title="Security, MFA & Session Management"
         description="Manage TOTP 2FA, WebAuthn passkeys, explicit account linking, active devices, and security activity logs."
@@ -211,8 +202,8 @@ export default function SecuritySettingsPage() {
           <CardDescription>Hardware-backed biometric or security-key authentication</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex gap-2">
-            <Input value={passkeyName} onChange={(e) => setPasskeyName(e.target.value)} placeholder="Passkey label" className="max-w-xs" />
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input value={passkeyName} onChange={(e) => setPasskeyName(e.target.value)} placeholder="Passkey label" className="w-full sm:max-w-xs" />
             <Button variant="outline" onClick={addPasskey}>Register New Passkey</Button>
           </div>
           {(data?.passkeys || []).map((pk) => (
@@ -233,8 +224,8 @@ export default function SecuritySettingsPage() {
         <CardContent className="space-y-3">
           <div className="space-y-2">
             {(data?.accounts || []).map((acc) => (
-              <div key={acc.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
-                <div>
+              <div key={acc.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
+                <div className="min-w-0">
                   <span className="font-semibold capitalize">{acc.providerId}</span>
                   <span className="ml-2 text-slate-500">Connected {formatDateTime(acc.createdAt)}</span>
                 </div>
@@ -256,27 +247,27 @@ export default function SecuritySettingsPage() {
 
       {/* Active Sessions */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
             <CardTitle className="flex items-center gap-2"><Laptop className="h-4 w-4 text-indigo-600" /> Active Devices & Sessions</CardTitle>
             <CardDescription>Revoke unrecognized browsers or log out all other devices</CardDescription>
           </div>
-          <Button variant="outline" size="sm" onClick={revokeOtherSessions}>
+          <Button variant="outline" size="sm" className="w-fit shrink-0" onClick={revokeOtherSessions}>
             <LogOut className="h-4 w-4" /> Logout Other Devices
           </Button>
         </CardHeader>
         <CardContent className="space-y-2.5 text-xs">
           {(data?.sessions || []).map((s) => (
-            <div key={s.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold">{s.ipAddress || 'Local Session'}</span>
+            <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="break-all font-semibold">{s.ipAddress || 'Local Session'}</span>
                   {s.id === data.currentSessionId ? <Badge variant="success">Current Session</Badge> : null}
                 </div>
-                <p className="mt-0.5 max-w-md truncate text-slate-500">{s.userAgent || 'Unknown browser'}</p>
+                <p className="mt-0.5 truncate text-slate-500">{s.userAgent || 'Unknown browser'}</p>
               </div>
               {s.id !== data.currentSessionId ? (
-                <Button variant="ghost" size="sm" onClick={() => revokeSingleSession(s.id)}>Revoke</Button>
+                <Button variant="ghost" size="sm" className="shrink-0" onClick={() => revokeSingleSession(s.id)}>Revoke</Button>
               ) : null}
             </div>
           ))}
@@ -290,12 +281,12 @@ export default function SecuritySettingsPage() {
         </CardHeader>
         <CardContent className="space-y-2 text-xs">
           {(data?.securityEvents || []).map((ev) => (
-            <div key={ev.id} className="flex items-center justify-between border-b border-slate-100 py-2 last:border-0 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Badge variant={ev.severity === 'WARNING' ? 'warning' : 'outline'}>{ev.eventType}</Badge>
-                <span className="text-slate-500">{ev.ipAddress || ''}</span>
+            <div key={ev.id} className="flex flex-col gap-1 border-b border-slate-100 py-2 last:border-0 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Badge variant={ev.severity === 'WARNING' ? 'warning' : 'outline'} className="shrink-0">{ev.eventType}</Badge>
+                <span className="break-all text-slate-500">{ev.ipAddress || ''}</span>
               </div>
-              <span className="font-mono text-slate-400">{formatDateTime(ev.createdAt, 'Asia/Kolkata', 'en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+              <span className="shrink-0 font-mono text-slate-400">{formatDateTime(ev.createdAt, 'Asia/Kolkata', 'en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
             </div>
           ))}
         </CardContent>

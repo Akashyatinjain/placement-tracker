@@ -12,19 +12,50 @@ const uploadMetadataSchema = z.object({
   isDefault: z.boolean(),
 });
 
+const resumeWorkspaceSelect = {
+  id: true,
+  title: true,
+  targetRole: true,
+  template: true,
+  isDefault: true,
+  plainText: true,
+  fileName: true,
+  storageKey: true,
+  versions: { orderBy: { versionNumber: 'desc' }, take: 10, select: { id: true } },
+  analyses: {
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: {
+      estimatedAtsScore: true,
+      scoreBreakdown: true,
+      matchedKeywords: true,
+      missingKeywords: true,
+      completenessIssues: true,
+    },
+  },
+};
+
 export async function GET(request) {
   try {
-    const ctx = await requireApiSession(request, { ratePrefix: 'resumes-read' });
+    const ctx = await requireApiSession(request, { ratePrefix: 'resumes-read', includeWorkspace: false });
+    const workspace = new URL(request.url).searchParams.get('view') === 'workspace';
     const resumes = await prisma.resume.findMany({
       where: { userId: ctx.user.id },
       orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
-      include: {
-        versions: { orderBy: { versionNumber: 'desc' }, take: 10 },
-        analyses: { orderBy: { createdAt: 'desc' }, take: 3 },
-        _count: { select: { applications: { where: { userId: ctx.user.id } } } },
-      },
+      ...(workspace ? { select: resumeWorkspaceSelect } : {
+        include: {
+          versions: { orderBy: { versionNumber: 'desc' }, take: 10 },
+          analyses: { orderBy: { createdAt: 'desc' }, take: 3 },
+          _count: { select: { applications: { where: { userId: ctx.user.id } } } },
+        },
+      }),
     });
-    return apiSuccess(resumes);
+    if (!workspace) return apiSuccess(resumes);
+    return apiSuccess(resumes.map(({ storageKey, versions, ...resume }) => ({
+      ...resume,
+      hasFile: Boolean(storageKey),
+      versionCount: versions.length,
+    })));
   } catch (error) {
     return handleApiError(error);
   }

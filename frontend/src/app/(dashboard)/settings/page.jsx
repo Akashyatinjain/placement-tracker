@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 import { Download, Save, Trash2 } from 'lucide-react';
@@ -12,32 +13,32 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageHeader } from '@/components/shared/page-header';
+import { clearWorkspaceSession } from '@/lib/workspace-sign-out';
+import { fetchApiData } from '@/lib/api-query';
 
 export default function SettingsPage() {
+  const queryClient = useQueryClient();
   const router = useRouter();
   const { setTheme } = useTheme();
-  const [name, setName] = useState('');
-  const [timezone, setTimezone] = useState('Asia/Kolkata');
-  const [locale, setLocale] = useState('en-IN');
-  const [currency, setCurrency] = useState('INR');
-  const [themePref, setThemePref] = useState('system');
-  const [aiDataConsent, setAiDataConsent] = useState(false);
+  const [draft, setDraft] = useState({});
+  const settings = useQuery({
+    queryKey: ['settings'],
+    queryFn: ({ signal }) => fetchApiData('/api/v1/settings', { signal }),
+  });
+  const preference = settings.data?.preference;
+  const { name, timezone, locale, currency, themePref, aiDataConsent } = {
+    name: settings.data?.user?.name ?? '',
+    timezone: preference?.timezone ?? 'Asia/Kolkata',
+    locale: preference?.locale ?? 'en-IN',
+    currency: preference?.currency ?? 'INR',
+    themePref: preference?.theme ?? 'system',
+    aiDataConsent: Boolean(preference?.aiDataConsent),
+    ...draft,
+  };
 
-  useEffect(() => {
-    fetch('/api/v1/settings')
-      .then((r) => r.json())
-      .then((json) => {
-        if (json?.data?.user) setName(json.data.user.name || '');
-        if (json?.data?.preference) {
-          setTimezone(json.data.preference.timezone || 'Asia/Kolkata');
-          setLocale(json.data.preference.locale || 'en-IN');
-          setCurrency(json.data.preference.currency || 'INR');
-          setThemePref(json.data.preference.theme || 'system');
-          setAiDataConsent(Boolean(json.data.preference.aiDataConsent));
-        }
-      })
-      .catch(() => {});
-  }, []);
+  function edit(key, value) {
+    setDraft((current) => ({ ...current, [key]: value }));
+  }
 
   async function saveSettings(e) {
     e.preventDefault();
@@ -48,6 +49,8 @@ export default function SettingsPage() {
     });
     if (res.ok) {
       setTheme(themePref);
+      void queryClient.invalidateQueries({ queryKey: ['settings'] });
+      router.refresh();
       toast.success('Preferences saved');
     } else {
       toast.error('Failed to update settings');
@@ -63,7 +66,7 @@ export default function SettingsPage() {
       return;
     }
     toast.success('Account deleted permanently');
-    router.push('/');
+    clearWorkspaceSession(queryClient, '/');
   }
 
   return (
@@ -80,13 +83,13 @@ export default function SettingsPage() {
           <form onSubmit={saveSettings} className="space-y-4">
             <div className="space-y-1">
               <Label>Display Name</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
+              <Input value={name} onChange={(e) => edit('name', e.target.value)} />
             </div>
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="space-y-1">
                 <Label>Timezone</Label>
-                <Select value={timezone} onValueChange={setTimezone}>
+                <Select value={timezone} onValueChange={(value) => edit('timezone', value)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Asia/Kolkata">Asia/Kolkata</SelectItem>
@@ -98,7 +101,7 @@ export default function SettingsPage() {
               </div>
               <div className="space-y-1">
                 <Label>Currency</Label>
-                <Select value={currency} onValueChange={setCurrency}>
+                <Select value={currency} onValueChange={(value) => edit('currency', value)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="INR">INR (₹)</SelectItem>
@@ -110,7 +113,7 @@ export default function SettingsPage() {
               </div>
               <div className="space-y-1">
                 <Label>Theme</Label>
-                <Select value={themePref} onValueChange={setThemePref}>
+                <Select value={themePref} onValueChange={(value) => edit('themePref', value)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="system">System</SelectItem>
@@ -126,10 +129,13 @@ export default function SettingsPage() {
                 <p className="text-sm font-semibold">AI Sensitive Document Context Consent</p>
                 <p className="text-xs text-slate-500">Allow AI Career Assistant to reference your default resume text when explicitly opted in</p>
               </div>
-              <Switch checked={aiDataConsent} onCheckedChange={setAiDataConsent} />
+              <Switch checked={aiDataConsent} onCheckedChange={(value) => edit('aiDataConsent', value)} />
             </div>
 
-            <Button type="submit"><Save className="h-4 w-4" /> Save Changes</Button>
+            {settings.isError && !settings.data ? (
+              <Button type="button" variant="outline" onClick={() => settings.refetch()}>Retry loading settings</Button>
+            ) : null}
+            <Button type="submit" disabled={!settings.data}><Save className="h-4 w-4" /> Save Changes</Button>
           </form>
         </CardContent>
       </Card>

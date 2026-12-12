@@ -5,7 +5,7 @@ import { requireApiSession } from '@placepilot/backend/server/services/api-conte
 export async function GET(request) {
   try {
     const ctx = await requireApiSession(request, { ratePrefix: 'coding-stats' });
-    const [profiles, activities, dsaProgress] = await Promise.all([
+    const [profiles, activities, dsaSolved] = await Promise.all([
       prisma.codingProfile.findMany({
         where: { userId: ctx.user.id },
         include: { statistics: true },
@@ -15,10 +15,7 @@ export async function GET(request) {
         orderBy: { activityDate: 'desc' },
         take: 60,
       }),
-      prisma.problemProgress.findMany({
-        where: { userId: ctx.user.id },
-        include: { problem: { select: { difficulty: true, topic: true } } },
-      }),
+      prisma.problemProgress.count({ where: { userId: ctx.user.id, status: { in: ['SOLVED', 'SOLVED_WITH_HELP', 'MASTERED'] } } }),
     ]);
 
     const totals = profiles.reduce(
@@ -36,7 +33,6 @@ export async function GET(request) {
       { totalSolved: 0, easySolved: 0, mediumSolved: 0, hardSolved: 0, contestsAttended: 0, maxStreak: 0 }
     );
 
-    const dsaSolved = dsaProgress.filter((p) => p.status === 'SOLVED').length;
     return apiSuccess({
       totals,
       dsaSolved,

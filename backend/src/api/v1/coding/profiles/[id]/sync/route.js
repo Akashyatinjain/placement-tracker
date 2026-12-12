@@ -31,6 +31,13 @@ export async function POST(request, { params }) {
         contestRating: synced.contestRating,
         dataOrigin: 'SYNCED',
       };
+      const todayUtc = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+      const prevStats = await prisma.codingStatistics.findUnique({
+        where: { codingProfileId: profile.id },
+        select: { totalSolved: true },
+      });
+      const newlySolvedDelta = Math.max(0, (synced.totalSolved || 0) - (prevStats?.totalSolved || 0));
+
       const [updated, stats] = await prisma.$transaction([
         prisma.codingProfile.update({
           where: { id: profile.id, username: profile.username },
@@ -47,8 +54,30 @@ export async function POST(request, { params }) {
           update: snapshot,
           create: { ...snapshot, codingProfileId: profile.id },
         }),
+        ...(newlySolvedDelta > 0
+          ? [
+              prisma.codingActivity.upsert({
+                where: {
+                  userId_platform_activityDate: {
+                    userId: ctx.user.id,
+                    platform: 'CODEFORCES',
+                    activityDate: todayUtc,
+                  },
+                },
+                update: { problemsSolved: { increment: newlySolvedDelta }, dataOrigin: 'SYNCED' },
+                create: {
+                  userId: ctx.user.id,
+                  platform: 'CODEFORCES',
+                  activityDate: todayUtc,
+                  problemsSolved: newlySolvedDelta,
+                  notes: 'Codeforces official API sync snapshot delta',
+                  dataOrigin: 'SYNCED',
+                },
+              }),
+            ]
+          : []),
       ]);
-      return apiSuccess({ profile: updated, statistics: stats, synced: true });
+      return apiSuccess({ profile: updated, statistics: stats, synced: true, newlySolvedDelta });
     } catch (err) {
       const failure = err instanceof AppError ? err : new AppError('Synchronization failed', 502, 'SYNC_FAILED');
       await prisma.codingProfile.updateMany({

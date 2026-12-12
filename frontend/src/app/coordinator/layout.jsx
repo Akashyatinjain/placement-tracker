@@ -1,4 +1,4 @@
-import { requirePageSession } from '@placepilot/backend/lib/session';
+import { requirePageSession } from '@/lib/page-session';
 import { AppShell } from '@/components/layout/app-shell';
 import { USER_ROLES } from '@placepilot/backend/constants';
 

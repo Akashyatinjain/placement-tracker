@@ -14,6 +14,8 @@ const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GITHUB_CLIENT_ID: z.string().optional(),
   GITHUB_CLIENT_SECRET: z.string().optional(),
+  GITHUB_INTEGRATION_CLIENT_ID: z.string().optional(),
+  GITHUB_INTEGRATION_CLIENT_SECRET: z.string().optional(),
   LINKEDIN_CLIENT_ID: z.string().optional(),
   LINKEDIN_CLIENT_SECRET: z.string().optional(),
   MICROSOFT_CLIENT_ID: z.string().optional(),
@@ -75,6 +77,7 @@ export function getProviderCapabilities() {
   return {
     googleOAuth: Boolean(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET),
     githubOAuth: Boolean(e.GITHUB_CLIENT_ID && e.GITHUB_CLIENT_SECRET),
+    githubIntegrationOAuth: Boolean(e.GITHUB_INTEGRATION_CLIENT_ID && e.GITHUB_INTEGRATION_CLIENT_SECRET),
     linkedinOAuth: Boolean(e.LINKEDIN_CLIENT_ID && e.LINKEDIN_CLIENT_SECRET),
     microsoftOAuth: Boolean(e.MICROSOFT_CLIENT_ID && e.MICROSOFT_CLIENT_SECRET),
     redis: Boolean(e.UPSTASH_REDIS_REST_URL && e.UPSTASH_REDIS_REST_TOKEN),

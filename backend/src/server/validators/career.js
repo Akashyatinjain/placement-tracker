@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { CODING_PLATFORMS, REFERRAL_STATUSES } from '@placepilot/backend/constants';
+import {
+  CODING_PLATFORMS,
+  DSA_STATUS_LIST,
+  REFERRAL_STATUSES,
+  REVISION_RATING_META,
+} from '@placepilot/backend/constants';
 import { httpUrl } from '@placepilot/backend/server/validators/common';
 
 const platformEnum = z.enum(CODING_PLATFORMS.map((p) => p.id));
@@ -61,24 +66,146 @@ export const codingProfileSchema = z.object({
   currentStreak: z.coerce.number().int().min(0).max(5000).default(0),
 });
 
+const dsaStatusEnum = z.enum(DSA_STATUS_LIST);
+const revisionRatingEnum = z.enum(Object.keys(REVISION_RATING_META));
+
 export const dsaProblemSchema = z.object({
   title: z.string().trim().min(2).max(200),
   problemUrl: httpUrl.optional().or(z.literal('')).nullable(),
   platform: platformEnum.default('LEETCODE'),
   difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']).default('MEDIUM'),
   topic: z.string().trim().min(2).max(80),
+  subtopic: z.string().trim().max(120).optional().nullable(),
+  stepNumber: z.coerce.number().int().min(1).max(18).optional().nullable(),
+  pattern: z.string().trim().max(120).optional().nullable(),
+  estimatedMinutes: z.coerce.number().int().min(5).max(240).optional(),
+  expectedTimeComplexity: z.string().trim().max(60).optional().nullable(),
+  expectedSpaceComplexity: z.string().trim().max(60).optional().nullable(),
   studySheetId: z.string().optional().nullable(),
 });
 
 export const dsaProgressSchema = z.object({
   problemId: z.string().min(1),
-  status: z.enum(['TODO', 'ATTEMPTING', 'SOLVED', 'NEEDS_REVISION']),
+  status: dsaStatusEnum,
   timeSpentMinutes: z.coerce.number().int().min(0).max(1440).optional(),
   solutionNotes: z.string().max(10000).optional().nullable(),
+  approachUsed: z.string().max(4000).optional().nullable(),
+  mistakesMade: z.string().max(4000).optional().nullable(),
+  edgeCasesNoted: z.string().max(4000).optional().nullable(),
+  timeComplexityRecorded: z.string().trim().max(80).optional().nullable(),
+  spaceComplexityRecorded: z.string().trim().max(80).optional().nullable(),
+  codeSnippet: z.string().max(15000).optional().nullable(),
+  difficultyExperienced: z.enum(['EASIER', 'AS_EXPECTED', 'HARDER', 'TOO_HARD']).optional().nullable(),
+  requiredHelp: z.boolean().optional(),
+  externalSubmissionUrl: httpUrl.optional().or(z.literal('')).nullable(),
   isBookmarked: z.boolean().optional(),
   studySheetId: z.string().optional().nullable(),
   scheduleRevision: z.boolean().optional(),
+  recordAttempt: z.boolean().optional().default(true),
 });
+
+export const dsaNoteUpdateSchema = z.object({
+  solutionNotes: z.string().max(10000).optional().nullable(),
+  approachUsed: z.string().max(4000).optional().nullable(),
+  mistakesMade: z.string().max(4000).optional().nullable(),
+  edgeCasesNoted: z.string().max(4000).optional().nullable(),
+  timeComplexityRecorded: z.string().trim().max(80).optional().nullable(),
+  spaceComplexityRecorded: z.string().trim().max(80).optional().nullable(),
+  codeSnippet: z.string().max(15000).optional().nullable(),
+  externalSubmissionUrl: httpUrl.optional().or(z.literal('')).nullable(),
+  isBookmarked: z.boolean().optional(),
+});
+
+export const dsaRevisionRateSchema = z.object({
+  problemId: z.string().min(1),
+  rating: revisionRatingEnum,
+  notes: z.string().max(2000).optional().nullable(),
+});
+
+export const dsaSheetCreateSchema = z.object({
+  title: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(500).optional().nullable(),
+  dailyTarget: z.coerce.number().int().min(1).max(30).default(3),
+  problemIds: z.array(z.string().min(1)).max(500).optional(),
+});
+
+export const dsaSheetActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('CREATE'),
+    title: z.string().trim().min(2).max(120),
+    description: z.string().trim().max(500).optional().nullable(),
+    dailyTarget: z.coerce.number().int().min(1).max(30).default(3),
+    problemIds: z.array(z.string().min(1)).max(500).optional(),
+  }),
+  z.object({
+    action: z.literal('RENAME'),
+    studySheetId: z.string().min(1),
+    title: z.string().trim().min(2).max(120),
+    description: z.string().trim().max(500).optional().nullable(),
+    dailyTarget: z.coerce.number().int().min(1).max(30).optional(),
+  }),
+  z.object({
+    action: z.literal('DUPLICATE'),
+    studySheetId: z.string().min(1),
+    title: z.string().trim().min(2).max(120).optional(),
+  }),
+  z.object({
+    action: z.literal('ADD_PROBLEM'),
+    studySheetId: z.string().min(1),
+    problemId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('ADD_EXTERNAL_PROBLEM'),
+    studySheetId: z.string().min(1),
+    title: z.string().trim().min(2).max(200),
+    problemUrl: httpUrl,
+    platform: platformEnum.default('LEETCODE'),
+    difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']).default('MEDIUM'),
+    topic: z.string().trim().min(2).max(80).default('Arrays'),
+    stepNumber: z.coerce.number().int().min(1).max(18).optional().nullable(),
+  }),
+  z.object({
+    action: z.literal('ADD_STEP'),
+    studySheetId: z.string().min(1),
+    stepNumber: z.coerce.number().int().min(1).max(18),
+  }),
+  z.object({
+    action: z.literal('REMOVE_PROBLEM'),
+    studySheetId: z.string().min(1),
+    problemId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('DELETE'),
+    studySheetId: z.string().min(1),
+  }),
+]);
+
+export const dsaStudyGoalSchema = z.object({
+  dailyTarget: z.coerce.number().int().min(1).max(25).default(3),
+  weeklyTarget: z.coerce.number().int().min(1).max(150).default(18),
+  dailyMinutes: z.coerce.number().int().min(15).max(720).default(90),
+  targetCompletionDate: z.string().optional().nullable(),
+  preferredDifficulty: z.enum(['BEGINNER_EASY', 'BALANCED', 'INTERVIEW_MEDIUM', 'CHALLENGE_HARD']).default('BALANCED'),
+  preferredLanguage: z.string().trim().min(1).max(40).default('JavaScript'),
+  availableDaysPerWeek: z.array(z.coerce.number().int().min(0).max(6)).min(1).max(7).default([1, 2, 3, 4, 5, 6]),
+  upcomingInterviewDate: z.string().optional().nullable(),
+  revisionIntervals: z.array(z.coerce.number().int().min(1).max(365)).min(3).max(8).default([2, 7, 14, 30, 60]),
+});
+
+export const dsaPlanActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('GENERATE'),
+    days: z.coerce.number().int().min(1).max(30).default(7),
+  }),
+  z.object({
+    action: z.literal('TOGGLE_ITEM'),
+    itemId: z.string().min(1),
+    isCompleted: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal('RESCHEDULE_MISSED'),
+  }),
+]);
 
 export const resumeSchema = z.object({
   title: z.string().trim().min(2).max(140),

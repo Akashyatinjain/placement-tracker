@@ -92,7 +92,8 @@ export async function PATCH(request) {
           offerExpiryDate: input.offerExpiryDate ? new Date(input.offerExpiryDate) : input.offerExpiryDate,
         },
       });
-      if (input.offerExpiryDate !== undefined || input.companyName !== undefined || input.role !== undefined) {
+      if (offer.offerExpiryDate?.getTime() !== existing.offerExpiryDate?.getTime() ||
+          offer.companyName !== existing.companyName || offer.role !== existing.role) {
         await syncOfferDeadline(tx, offer);
       }
       return offer;

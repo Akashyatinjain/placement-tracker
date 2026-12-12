@@ -13,7 +13,7 @@ import {
 
 export async function GET(request) {
   try {
-    const ctx = await requireApiSession(request, { ratePrefix: 'apps-read' });
+    const ctx = await requireApiSession(request, { ratePrefix: 'apps-read', includeWorkspace: false });
     const url = new URL(request.url);
     const query = Object.fromEntries(url.searchParams.entries());
     const result = await listApplications(ctx.user.id, query);

@@ -1,7 +1,6 @@
 import localFont from 'next/font/local';
 import { Toaster } from 'sonner';
 import { ThemeProvider } from '@/components/shared/theme-provider';
-import { QueryProvider } from '@/components/shared/query-provider';
 import './globals.css';
 
 const plusJakarta = localFont({
@@ -23,6 +22,7 @@ const jetbrainsMono = localFont({
   weight: '100 800',
   variable: '--font-jetbrains',
   display: 'swap',
+  preload: false,
 });
 
 export const metadata = {
@@ -43,10 +43,8 @@ export default function RootLayout({ children }) {
     >
       <body className="min-h-screen bg-background font-sans text-foreground antialiased">
         <ThemeProvider>
-          <QueryProvider>
-            {children}
-            <Toaster position="bottom-right" richColors closeButton />
-          </QueryProvider>
+          {children}
+          <Toaster position="bottom-right" richColors closeButton />
         </ThemeProvider>
       </body>
     </html>
